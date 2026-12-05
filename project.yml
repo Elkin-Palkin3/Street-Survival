@@ -12,7 +12,9 @@ targets:
     settings:
       base:
         PRODUCT_NAME: StreetSurvival
+        PRODUCT_BUNDLE_IDENTIFIER: com.elkinpalkin3.streetsurvival
+        GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         TARGETED_DEVICE_FAMILY: "1"
