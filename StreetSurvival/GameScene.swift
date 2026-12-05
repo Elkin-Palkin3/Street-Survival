@@ -16,424 +16,1028 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         static let debris: UInt32 = 1 << 4
     }
 
-    private let worldLayer = SKNode()
+    // Слои сцены
+    private let groundLayer = SKNode()
+    private let decalsLayer = SKNode()
+    private let actorsLayer = SKNode()
     private let fxLayer = SKNode()
+    private let controlsLayer = SKNode()
     private let hudLayer = SKNode()
 
-    private let playerContainer = SKNode()
-    private var godAura: SKShapeNode?
+    // Кэшированные текстуры для 60 FPS
+    private var asphaltTexture: SKTexture?
+    private var sidewalkTexture: SKTexture?
+    private var puddleTexture: SKTexture?
 
+    // Игрок и анимация движения
+    private let playerNode = SKNode()
+    private let playerBodyGroup = SKNode()
+    private var weaponBarrelNode: SKShapeNode?
+    private var godAuraNode: SKShapeNode?
+    private var walkPhase: CGFloat = 0
+    private var lastFootstepTime: TimeInterval = 0
+
+    // Состояние матча и периодичность нападения зомби
     private var hp: Int = 100
+    private var maxHp: Int = 100
     private var ammoInMag: Int = 30
     private var reserveAmmo: Int = 120
     private var score: Int = 0
+    private var zombiesKilled: Int = 0
     private var wave: Int = 1
-    private var enemiesRemainingInWave: Int = 8
-    private var lastShotTime: TimeInterval = 0
-    private var targetPosition: CGPoint?
-    private var aimAngle: CGFloat = .pi / 2
+    private var zombiesRemainingInWave: Int = 12
+    private var zombiesSpawnedInWave: Int = 0
+    private var zombiesTotalInWave: Int = 12
 
-    private let hudLabel = SKLabelNode(fontNamed: "Menlo-Bold")
-    private let godBadge = SKLabelNode(fontNamed: "Menlo-Bold")
+    private var lastShotTime: TimeInterval = 0
+    private var lastZombieSpawnTime: TimeInterval = 0
+    private var lastZombieAssaultTime: TimeInterval = 0
+    private var isReloading: Bool = false
+    private var reloadEndTime: TimeInterval = 0
+    private var isSprinting: Bool = false
+    private var isFireHeld: Bool = false
+    private var aimAngle: CGFloat = .pi / 2
+    private var hasManualAim: Bool = false
+    private var cameraShakeOffset: CGPoint = .zero
+
+    // Органы управления в стиле COD Mobile
+    private var moveTouch: UITouch?
+    private var aimTouch: UITouch?
+    private var moveStickCenter: CGPoint = .zero
+    private var moveVector: CGVector = .zero
+    private var aimStickCenter: CGPoint = .zero
+    private var aimVector: CGVector = .zero
+
+    private let moveBaseRing = SKShapeNode(circleOfRadius: 56)
+    private let moveKnob = SKShapeNode(circleOfRadius: 24)
+    private let aimBaseRing = SKShapeNode(circleOfRadius: 52)
+    private let aimKnob = SKShapeNode(circleOfRadius: 21)
+
+    private let fireButton = SKShapeNode(circleOfRadius: 38)
+    private let fireLabel = SKLabelNode(fontNamed: "HelveticaNeue-Bold")
+    private let reloadButton = SKShapeNode(circleOfRadius: 26)
+    private let reloadLabel = SKLabelNode(fontNamed: "HelveticaNeue-Bold")
+    private let sprintButton = SKShapeNode(circleOfRadius: 26)
+    private let sprintLabel = SKLabelNode(fontNamed: "HelveticaNeue-Bold")
+
+    // HUD
+    private let topHudPanel = SKShapeNode()
+    private let hudPrimaryLabel = SKLabelNode(fontNamed: "Menlo-Bold")
+    private let hudSecondaryLabel = SKLabelNode(fontNamed: "Menlo-Bold")
+    private let ammoHudLabel = SKLabelNode(fontNamed: "Menlo-Bold")
+    private var currentTopInset: CGFloat = 54
 
     override func didMove(to view: SKView) {
         view.preferredFramesPerSecond = 60
         view.ignoresSiblingOrder = true
+        isMultipleTouchEnabled = true
 
-        backgroundColor = SKColor(red: 0.11, green: 0.12, blue: 0.13, alpha: 1.0)
+        backgroundColor = SKColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)
         physicsWorld.gravity = .zero
         physicsWorld.contactDelegate = self
 
         removeAllChildren()
-        worldLayer.removeAllChildren()
-        fxLayer.removeAllChildren()
-        hudLayer.removeAllChildren()
+        [groundLayer, decalsLayer, actorsLayer, fxLayer, controlsLayer, hudLayer].forEach {
+            $0.removeAllChildren()
+            addChild($0)
+        }
 
-        worldLayer.zPosition = 0
-        fxLayer.zPosition = 15
-        hudLayer.zPosition = 50
-
-        addChild(worldLayer)
-        addChild(fxLayer)
-        addChild(hudLayer)
+        groundLayer.zPosition = -30
+        decalsLayer.zPosition = -15
+        actorsLayer.zPosition = 5
+        fxLayer.zPosition = 20
+        controlsLayer.zPosition = 60
+        hudLayer.zPosition = 80
 
         ammoInMag = weapon.magazineSize
-        setupEnvironment()
-        setupPlayer()
-        setupHUD()
-        applyScreenMetrics(size: size, topInset: 54)
+        reserveAmmo = weapon.magazineSize * 4
+
+        buildProceduralTextures(view: view)
+        buildStreetEnvironment()
+        buildPlayer()
+        buildCodControls()
+        buildTopHUD()
+        applyScreenMetrics(size: size, topInset: currentTopInset)
         configureWaveForMode()
-        spawnWaveEnemies()
+        spawnZombieBatch(count: min(4, zombiesRemainingInWave))
+        lastZombieSpawnTime = CACurrentMediaTime()
+        lastZombieAssaultTime = CACurrentMediaTime()
     }
 
-    func applyScreenMetrics(size: CGSize, topInset: CGFloat) {
-        let topSafeY = size.height - max(topInset, 54) - 18
-        hudLabel.position = CGPoint(x: size.width / 2, y: topSafeY)
-        godBadge.position = CGPoint(x: size.width / 2, y: topSafeY - 20)
+    private func buildProceduralTextures(view: SKView) {
+        let asphaltCanvas = SKNode()
+        let baseRoad = SKShapeNode(rectOf: CGSize(width: 256, height: 256))
+        baseRoad.fillColor = SKColor(red: 0.15, green: 0.16, blue: 0.18, alpha: 1.0)
+        baseRoad.strokeColor = .clear
+        asphaltCanvas.addChild(baseRoad)
 
-        let playRect = CGRect(
-            x: 18,
-            y: 28,
-            width: max(size.width - 36, 100),
-            height: max(size.height - max(topInset, 54) - 48, 100)
-        )
-        let borderBody = SKPhysicsBody(edgeLoopFrom: playRect)
-        borderBody.friction = 0.45
-        physicsBody = borderBody
+        for _ in 0..<240 {
+            let dot = SKShapeNode(rectOf: CGSize(width: 2, height: 2))
+            dot.position = CGPoint(x: CGFloat.random(in: -126...126), y: CGFloat.random(in: -126...126))
+            let shade = CGFloat.random(in: 0.10...0.23)
+            dot.fillColor = SKColor(red: shade, green: shade, blue: shade * 1.05, alpha: 0.75)
+            dot.strokeColor = .clear
+            asphaltCanvas.addChild(dot)
+        }
+
+        for _ in 0..<5 {
+            let path = CGMutablePath()
+            var x = CGFloat.random(in: -90...90)
+            var y = CGFloat.random(in: -90...90)
+            path.move(to: CGPoint(x: x, y: y))
+            for _ in 0..<4 {
+                x += CGFloat.random(in: -18...18)
+                y += CGFloat.random(in: -18...18)
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+            let crack = SKShapeNode(path: path)
+            crack.strokeColor = SKColor.black.withAlphaComponent(0.35)
+            crack.lineWidth = 1.2
+            asphaltCanvas.addChild(crack)
+        }
+        asphaltTexture = view.texture(from: asphaltCanvas)
+
+        let tileCanvas = SKNode()
+        let tileBg = SKShapeNode(rectOf: CGSize(width: 128, height: 128))
+        tileBg.fillColor = SKColor(red: 0.25, green: 0.26, blue: 0.28, alpha: 1.0)
+        tileBg.strokeColor = .clear
+        tileCanvas.addChild(tileBg)
+
+        for gx in stride(from: -64, through: 64, by: 32) {
+            let vLine = SKShapeNode(rectOf: CGSize(width: 1.2, height: 128))
+            vLine.position = CGPoint(x: CGFloat(gx), y: 0)
+            vLine.fillColor = SKColor.black.withAlphaComponent(0.28)
+            vLine.strokeColor = .clear
+            tileCanvas.addChild(vLine)
+        }
+        for gy in stride(from: -64, through: 64, by: 32) {
+            let hLine = SKShapeNode(rectOf: CGSize(width: 128, height: 1.2))
+            hLine.position = CGPoint(x: 0, y: CGFloat(gy))
+            hLine.fillColor = SKColor.black.withAlphaComponent(0.28)
+            hLine.strokeColor = .clear
+            tileCanvas.addChild(hLine)
+        }
+        sidewalkTexture = view.texture(from: tileCanvas)
+
+        let puddleCanvas = SKNode()
+        let pOuter = SKShapeNode(ellipseOf: CGSize(width: 96, height: 54))
+        pOuter.fillColor = SKColor(red: 0.10, green: 0.14, blue: 0.19, alpha: 0.75)
+        pOuter.strokeColor = SKColor(red: 0.35, green: 0.45, blue: 0.56, alpha: 0.25)
+        pOuter.lineWidth = 1.5
+        puddleCanvas.addChild(pOuter)
+
+        let pSheen = SKShapeNode(ellipseOf: CGSize(width: 58, height: 22))
+        pSheen.position = CGPoint(x: -8, y: 4)
+        pSheen.fillColor = SKColor(red: 0.55, green: 0.72, blue: 0.88, alpha: 0.16)
+        pSheen.strokeColor = .clear
+        puddleCanvas.addChild(pSheen)
+        puddleTexture = view.texture(from: puddleCanvas)
     }
 
-    private func setupEnvironment() {
-        let roadWidth = size.width * 0.72
-        let road = SKShapeNode(rectOf: CGSize(width: roadWidth, height: size.height + 80))
-        road.position = CGPoint(x: size.width / 2, y: size.height / 2)
-        road.fillColor = SKColor(red: 0.17, green: 0.18, blue: 0.20, alpha: 1.0)
-        road.strokeColor = .clear
-        road.zPosition = -20
-        worldLayer.addChild(road)
+    private func buildStreetEnvironment() {
+        let roadWidth = size.width * 0.76
+        let sidewalkWidth = max((size.width - roadWidth) * 0.5, 22)
 
-        let sidewalkWidth = max((size.width - roadWidth) / 2, 16)
+        if let tex = asphaltTexture {
+            let cols = Int(ceil(roadWidth / 256)) + 1
+            let rows = Int(ceil((size.height + 120) / 256)) + 1
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let tile = SKSpriteNode(texture: tex, size: CGSize(width: 256, height: 256))
+                    let startX = size.width / 2 - roadWidth / 2 + 128
+                    let startY = -60 + 128
+                    tile.position = CGPoint(x: startX + CGFloat(c) * 256, y: startY + CGFloat(r) * 256)
+                    tile.zPosition = -25
+                    groundLayer.addChild(tile)
+                }
+            }
+        }
+
         for side in [-1.0, 1.0] as [CGFloat] {
-            let sidewalk = SKShapeNode(rectOf: CGSize(width: sidewalkWidth, height: size.height + 80))
-            sidewalk.position = CGPoint(
-                x: size.width / 2 + side * (roadWidth / 2 + sidewalkWidth / 2),
-                y: size.height / 2
-            )
-            sidewalk.fillColor = SKColor(red: 0.27, green: 0.28, blue: 0.30, alpha: 1.0)
-            sidewalk.strokeColor = .clear
-            sidewalk.zPosition = -19
-            worldLayer.addChild(sidewalk)
+            let swX = size.width / 2 + side * (roadWidth / 2 + sidewalkWidth / 2)
+            if let swTex = sidewalkTexture {
+                let swSprite = SKSpriteNode(texture: swTex, size: CGSize(width: sidewalkWidth, height: size.height + 120))
+                swSprite.position = CGPoint(x: swX, y: size.height / 2)
+                swSprite.zPosition = -22
+                groundLayer.addChild(swSprite)
+            }
 
-            let curb = SKShapeNode(rectOf: CGSize(width: 5, height: size.height + 80))
-            curb.position = CGPoint(
-                x: size.width / 2 + side * (roadWidth / 2),
-                y: size.height / 2
-            )
-            curb.fillColor = SKColor(red: 0.58, green: 0.58, blue: 0.55, alpha: 1.0)
-            curb.strokeColor = .clear
-            curb.zPosition = -18
-            worldLayer.addChild(curb)
+            let curb = SKShapeNode(rectOf: CGSize(width: 7, height: size.height + 120))
+            curb.position = CGPoint(x: size.width / 2 + side * (roadWidth / 2), y: size.height / 2)
+            curb.fillColor = SKColor(red: 0.64, green: 0.64, blue: 0.60, alpha: 1.0)
+            curb.strokeColor = SKColor.black.withAlphaComponent(0.5)
+            curb.lineWidth = 1
+            curb.zPosition = -20
+            groundLayer.addChild(curb)
+
+            for frac in [0.28, 0.74] as [CGFloat] {
+                let lampPos = CGPoint(x: size.width / 2 + side * (roadWidth / 2 + 10), y: size.height * frac)
+                let cone = SKShapeNode(circleOfRadius: 68)
+                cone.position = lampPos
+                cone.fillColor = SKColor(red: 1.0, green: 0.84, blue: 0.45, alpha: 0.08)
+                cone.strokeColor = .clear
+                cone.zPosition = -18
+                groundLayer.addChild(cone)
+
+                let post = SKShapeNode(circleOfRadius: 5)
+                post.position = lampPos
+                post.fillColor = SKColor(red: 0.85, green: 0.88, blue: 0.92, alpha: 1.0)
+                post.strokeColor = .black
+                post.lineWidth = 1.5
+                post.zPosition = 12
+                groundLayer.addChild(post)
+            }
         }
 
-        let dashCount = 12
-        let spacing = size.height / CGFloat(dashCount)
+        let dashCount = 14
+        let dashStep = size.height / CGFloat(dashCount)
         for i in 0..<dashCount {
-            let dash = SKShapeNode(rectOf: CGSize(width: 4, height: spacing * 0.48), cornerRadius: 2)
-            dash.position = CGPoint(x: size.width / 2, y: CGFloat(i) * spacing + spacing * 0.5)
-            dash.fillColor = SKColor(red: 0.88, green: 0.72, blue: 0.22, alpha: 0.65)
+            let dash = SKShapeNode(rectOf: CGSize(width: 4.5, height: dashStep * 0.52), cornerRadius: 2)
+            dash.position = CGPoint(x: size.width / 2, y: CGFloat(i) * dashStep + dashStep * 0.5)
+            dash.fillColor = SKColor(red: 0.94, green: 0.76, blue: 0.24, alpha: 0.72)
             dash.strokeColor = .clear
-            dash.zPosition = -17
-            worldLayer.addChild(dash)
+            dash.zPosition = -19
+            groundLayer.addChild(dash)
         }
 
-        let carConfigs: [(pos: CGPoint, angle: CGFloat, bodyColor: SKColor)] = [
-            (CGPoint(x: size.width * 0.30, y: size.height * 0.44), 0.14, SKColor(red: 0.52, green: 0.20, blue: 0.17, alpha: 1.0)),
-            (CGPoint(x: size.width * 0.70, y: size.height * 0.63), -0.22, SKColor(red: 0.18, green: 0.34, blue: 0.48, alpha: 1.0))
-        ]
+        if let pTex = puddleTexture {
+            let puddles: [(CGPoint, CGFloat)] = [
+                (CGPoint(x: size.width * 0.36, y: size.height * 0.35), 0.25),
+                (CGPoint(x: size.width * 0.65, y: size.height * 0.55), -0.35)
+            ]
+            for (pos, rot) in puddles {
+                let pSprite = SKSpriteNode(texture: pTex, size: CGSize(width: 105, height: 58))
+                pSprite.position = pos
+                pSprite.zRotation = rot
+                pSprite.zPosition = -17
+                groundLayer.addChild(pSprite)
+            }
+        }
 
-        for cfg in carConfigs {
-            let car = makeCarNode(bodyColor: cfg.bodyColor)
+        let cars: [(pos: CGPoint, angle: CGFloat, color: SKColor)] = [
+            (CGPoint(x: size.width * 0.27, y: size.height * 0.44), 0.12, SKColor(red: 0.58, green: 0.19, blue: 0.16, alpha: 1.0)),
+            (CGPoint(x: size.width * 0.73, y: size.height * 0.62), -0.18, SKColor(red: 0.17, green: 0.36, blue: 0.54, alpha: 1.0))
+        ]
+        for cfg in cars {
+            let car = makeDetailedCar(bodyColor: cfg.color)
             car.position = cfg.pos
             car.zRotation = cfg.angle
             car.zPosition = 3
 
-            let body = SKPhysicsBody(rectangleOf: CGSize(width: 58, height: 30))
-            body.mass = 20.0
-            body.linearDamping = 4.0
-            body.angularDamping = 4.5
+            let body = SKPhysicsBody(rectangleOf: CGSize(width: 64, height: 32))
+            body.mass = 24.0
+            body.linearDamping = 4.2
+            body.angularDamping = 4.8
             body.friction = 0.65
-            body.restitution = 0.15
+            body.restitution = 0.12
             body.categoryBitMask = Category.obstacle
             body.collisionBitMask = Category.player | Category.enemy | Category.obstacle | Category.debris
             car.physicsBody = body
-            worldLayer.addChild(car)
+            actorsLayer.addChild(car)
         }
     }
 
-    private func makeCarNode(bodyColor: SKColor) -> SKNode {
+    private func makeDetailedCar(bodyColor: SKColor) -> SKNode {
         let root = SKNode()
 
-        let shadow = SKShapeNode(rectOf: CGSize(width: 62, height: 34), cornerRadius: 8)
-        shadow.position = CGPoint(x: 2, y: -3)
-        shadow.fillColor = SKColor.black.withAlphaComponent(0.45)
+        let beamPath = CGMutablePath()
+        beamPath.move(to: CGPoint(x: 32, y: -12))
+        beamPath.addLine(to: CGPoint(x: 108, y: -38))
+        beamPath.addLine(to: CGPoint(x: 108, y: 38))
+        beamPath.addLine(to: CGPoint(x: 32, y: 12))
+        beamPath.closeSubpath()
+
+        let lightBeam = SKShapeNode(path: beamPath)
+        lightBeam.fillColor = SKColor(red: 1.0, green: 0.90, blue: 0.55, alpha: 0.09)
+        lightBeam.strokeColor = .clear
+        lightBeam.zPosition = -2
+        root.addChild(lightBeam)
+
+        let shadow = SKShapeNode(rectOf: CGSize(width: 68, height: 36), cornerRadius: 9)
+        shadow.position = CGPoint(x: 2, y: -4)
+        shadow.fillColor = SKColor.black.withAlphaComponent(0.5)
         shadow.strokeColor = .clear
         shadow.zPosition = -1
         root.addChild(shadow)
 
-        let hull = SKShapeNode(rectOf: CGSize(width: 58, height: 30), cornerRadius: 7)
+        for wx in [-19.0, 19.0] as [CGFloat] {
+            for wy in [-16.5, 16.5] as [CGFloat] {
+                let wheel = SKShapeNode(rectOf: CGSize(width: 13, height: 4.5), cornerRadius: 1.5)
+                wheel.position = CGPoint(x: wx, y: wy)
+                wheel.fillColor = SKColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1.0)
+                wheel.strokeColor = .clear
+                wheel.zPosition = -1
+                root.addChild(wheel)
+            }
+        }
+
+        let hull = SKShapeNode(rectOf: CGSize(width: 64, height: 32), cornerRadius: 8)
         hull.fillColor = bodyColor
-        hull.strokeColor = SKColor.black.withAlphaComponent(0.75)
-        hull.lineWidth = 1.5
+        hull.strokeColor = SKColor.black.withAlphaComponent(0.8)
+        hull.lineWidth = 1.6
         root.addChild(hull)
 
-        let cabin = SKShapeNode(rectOf: CGSize(width: 30, height: 22), cornerRadius: 5)
-        cabin.position = CGPoint(x: -2, y: 0)
-        cabin.fillColor = SKColor(red: 0.12, green: 0.16, blue: 0.20, alpha: 0.92)
-        cabin.strokeColor = SKColor.white.withAlphaComponent(0.15)
-        cabin.lineWidth = 1
-        root.addChild(cabin)
+        let roof = SKShapeNode(rectOf: CGSize(width: 28, height: 22), cornerRadius: 5)
+        roof.position = CGPoint(x: -3, y: 0)
+        roof.fillColor = bodyColor.blended(withFraction: 0.18, of: .white) ?? bodyColor
+        roof.strokeColor = SKColor.black.withAlphaComponent(0.5)
+        roof.lineWidth = 1
+        root.addChild(roof)
 
-        for yOff in [-9.0, 9.0] as [CGFloat] {
-            let light = SKShapeNode(rectOf: CGSize(width: 5, height: 6), cornerRadius: 1.5)
-            light.position = CGPoint(x: 27, y: yOff)
-            light.fillColor = SKColor(red: 1.0, green: 0.92, blue: 0.62, alpha: 0.9)
-            light.strokeColor = .clear
-            root.addChild(light)
+        let frontGlass = SKShapeNode(rectOf: CGSize(width: 7, height: 20), cornerRadius: 2)
+        frontGlass.position = CGPoint(x: 14, y: 0)
+        frontGlass.fillColor = SKColor(red: 0.11, green: 0.16, blue: 0.22, alpha: 0.92)
+        frontGlass.strokeColor = .clear
+        root.addChild(frontGlass)
+
+        for hy in [-10.0, 10.0] as [CGFloat] {
+            let lamp = SKShapeNode(rectOf: CGSize(width: 4, height: 6.5), cornerRadius: 1)
+            lamp.position = CGPoint(x: 31, y: hy)
+            lamp.fillColor = SKColor(red: 1.0, green: 0.94, blue: 0.68, alpha: 0.95)
+            lamp.strokeColor = .clear
+            root.addChild(lamp)
         }
 
         return root
     }
 
-    private func setupPlayer() {
-        playerContainer.removeAllChildren()
-        playerContainer.position = CGPoint(x: size.width / 2, y: size.height * 0.22)
-        playerContainer.zPosition = 10
-        targetPosition = playerContainer.position
+    private func buildPlayer() {
+        playerNode.removeAllChildren()
+        playerBodyGroup.removeAllChildren()
+        playerNode.position = CGPoint(x: size.width / 2, y: size.height * 0.28)
+        playerNode.zPosition = 10
 
-        let shadow = SKShapeNode(circleOfRadius: 18)
-        shadow.position = CGPoint(x: 1, y: -3)
-        shadow.fillColor = SKColor.black.withAlphaComponent(0.45)
+        let shadow = SKShapeNode(circleOfRadius: 19)
+        shadow.position = CGPoint(x: 1.5, y: -3.5)
+        shadow.fillColor = SKColor.black.withAlphaComponent(0.48)
         shadow.strokeColor = .clear
         shadow.zPosition = -2
-        playerContainer.addChild(shadow)
+        playerNode.addChild(shadow)
 
-        let shoulders = SKShapeNode(rectOf: CGSize(width: 24, height: 34), cornerRadius: 11)
-        shoulders.fillColor = SKColor(red: 0.16, green: 0.56, blue: 0.34, alpha: 1.0)
-        shoulders.strokeColor = SKColor.black.withAlphaComponent(0.7)
-        shoulders.lineWidth = 1.5
-        shoulders.zPosition = 0
-        playerContainer.addChild(shoulders)
+        playerBodyGroup.zPosition = 0
+        playerNode.addChild(playerBodyGroup)
 
-        let gun = SKShapeNode(rectOf: CGSize(width: 18, height: 5), cornerRadius: 2)
-        gun.position = CGPoint(x: 14, y: 0)
-        gun.fillColor = SKColor(red: 0.78, green: 0.80, blue: 0.84, alpha: 1.0)
-        gun.strokeColor = .black
-        gun.lineWidth = 1
-        gun.zPosition = 1
-        playerContainer.addChild(gun)
+        // Плечи / разгрузка
+        let vest = SKShapeNode(rectOf: CGSize(width: 22, height: 34), cornerRadius: 10)
+        vest.fillColor = SKColor(red: 0.16, green: 0.28, blue: 0.21, alpha: 1.0)
+        vest.strokeColor = SKColor.black.withAlphaComponent(0.85)
+        vest.lineWidth = 1.6
+        vest.zPosition = 0
+        playerBodyGroup.addChild(vest)
 
-        let head = SKShapeNode(circleOfRadius: 10)
-        head.fillColor = SKColor(red: 0.93, green: 0.76, blue: 0.62, alpha: 1.0)
-        head.strokeColor = .white
-        head.lineWidth = 1.5
-        head.zPosition = 2
-        playerContainer.addChild(head)
+        // Оружие, прицел и ствол
+        let receiver = SKShapeNode(rectOf: CGSize(width: 15, height: 5.5), cornerRadius: 1.5)
+        receiver.position = CGPoint(x: 11, y: 4)
+        receiver.fillColor = SKColor(red: 0.22, green: 0.24, blue: 0.27, alpha: 1.0)
+        receiver.strokeColor = .black
+        receiver.lineWidth = 1
+        receiver.zPosition = 1
+        playerBodyGroup.addChild(receiver)
+
+        let barrel = SKShapeNode(rectOf: CGSize(width: 11, height: 3), cornerRadius: 1)
+        barrel.position = CGPoint(x: 21, y: 4)
+        barrel.fillColor = SKColor(red: 0.75, green: 0.78, blue: 0.84, alpha: 1.0)
+        barrel.strokeColor = .black
+        barrel.lineWidth = 0.8
+        barrel.zPosition = 1
+        playerBodyGroup.addChild(barrel)
+        weaponBarrelNode = barrel
+
+        // Лазер прицела
+        let laser = SKShapeNode(rectOf: CGSize(width: 135, height: 1.2))
+        laser.position = CGPoint(x: 92, y: 4)
+        laser.fillColor = SKColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.35)
+        laser.strokeColor = .clear
+        laser.zPosition = -1
+        playerBodyGroup.addChild(laser)
+
+        // Шлем и козырёк
+        let helmet = SKShapeNode(circleOfRadius: 10.5)
+        helmet.fillColor = SKColor(red: 0.24, green: 0.50, blue: 0.34, alpha: 1.0)
+        helmet.strokeColor = SKColor.white.withAlphaComponent(0.85)
+        helmet.lineWidth = 1.5
+        helmet.zPosition = 2
+        playerBodyGroup.addChild(helmet)
 
         let body = SKPhysicsBody(circleOfRadius: 16)
         body.mass = 2.0
-        body.linearDamping = 6.5
+        body.linearDamping = 7.5
         body.angularDamping = 6.0
         body.friction = 0.3
-        body.restitution = 0.15
+        body.restitution = 0.12
         body.allowsRotation = false
         body.categoryBitMask = Category.player
         body.collisionBitMask = Category.enemy | Category.obstacle
         body.contactTestBitMask = Category.enemy
-        playerContainer.physicsBody = body
+        playerNode.physicsBody = body
 
-        if playerContainer.parent == nil {
-            worldLayer.addChild(playerContainer)
+        if playerNode.parent == nil {
+            actorsLayer.addChild(playerNode)
         }
 
         updateGodVisuals()
     }
 
     private func updateGodVisuals() {
-        godAura?.removeFromParent()
+        godAuraNode?.removeFromParent()
         if godMode {
             hp = 9999
+            maxHp = 9999
             let aura = SKShapeNode(circleOfRadius: 25)
-            aura.strokeColor = SKColor(red: 1.0, green: 0.84, blue: 0.20, alpha: 0.85)
+            aura.strokeColor = SKColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.85)
             aura.lineWidth = 2
-            aura.fillColor = SKColor(red: 1.0, green: 0.84, blue: 0.20, alpha: 0.08)
+            aura.fillColor = SKColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.07)
             aura.zPosition = -1
-            playerContainer.addChild(aura)
-            godAura = aura
+            playerNode.addChild(aura)
+            godAuraNode = aura
+        } else if hp > 100 {
+            hp = 100
+            maxHp = 100
         }
     }
 
-    private func setupHUD() {
-        hudLabel.fontSize = 12
-        hudLabel.fontColor = .white
-        hudLabel.zPosition = 100
-        if hudLabel.parent == nil {
-            hudLayer.addChild(hudLabel)
-        }
+    private func buildCodControls() {
+        moveBaseRing.fillColor = SKColor.white.withAlphaComponent(0.08)
+        moveBaseRing.strokeColor = SKColor.white.withAlphaComponent(0.35)
+        moveBaseRing.lineWidth = 2
+        moveBaseRing.zPosition = 61
+        controlsLayer.addChild(moveBaseRing)
 
-        godBadge.fontSize = 11
-        godBadge.fontColor = SKColor(red: 1.0, green: 0.84, blue: 0.20, alpha: 1.0)
-        godBadge.zPosition = 100
-        if godBadge.parent == nil {
-            hudLayer.addChild(godBadge)
-        }
+        moveKnob.fillColor = SKColor.white.withAlphaComponent(0.32)
+        moveKnob.strokeColor = SKColor.white.withAlphaComponent(0.75)
+        moveKnob.lineWidth = 1.5
+        moveKnob.zPosition = 62
+        controlsLayer.addChild(moveKnob)
+
+        aimBaseRing.fillColor = SKColor(red: 1.0, green: 0.55, blue: 0.15, alpha: 0.08)
+        aimBaseRing.strokeColor = SKColor(red: 1.0, green: 0.55, blue: 0.15, alpha: 0.42)
+        aimBaseRing.lineWidth = 2
+        aimBaseRing.zPosition = 61
+        controlsLayer.addChild(aimBaseRing)
+
+        aimKnob.fillColor = SKColor(red: 1.0, green: 0.58, blue: 0.18, alpha: 0.36)
+        aimKnob.strokeColor = SKColor(red: 1.0, green: 0.72, blue: 0.35, alpha: 0.85)
+        aimKnob.lineWidth = 1.5
+        aimKnob.zPosition = 62
+        controlsLayer.addChild(aimKnob)
+
+        fireButton.fillColor = SKColor(red: 0.90, green: 0.24, blue: 0.18, alpha: 0.48)
+        fireButton.strokeColor = SKColor(red: 1.0, green: 0.45, blue: 0.38, alpha: 0.9)
+        fireButton.lineWidth = 2
+        fireButton.zPosition = 62
+        controlsLayer.addChild(fireButton)
+
+        fireLabel.text = "FIRE"
+        fireLabel.fontSize = 13
+        fireLabel.fontColor = .white
+        fireLabel.verticalAlignmentMode = .center
+        fireLabel.horizontalAlignmentMode = .center
+        fireLabel.zPosition = 63
+        fireButton.addChild(fireLabel)
+
+        reloadButton.fillColor = SKColor.black.withAlphaComponent(0.55)
+        reloadButton.strokeColor = SKColor.white.withAlphaComponent(0.45)
+        reloadButton.lineWidth = 1.5
+        reloadButton.zPosition = 62
+        controlsLayer.addChild(reloadButton)
+
+        reloadLabel.text = "R"
+        reloadLabel.fontSize = 13
+        reloadLabel.fontColor = .white
+        reloadLabel.verticalAlignmentMode = .center
+        reloadLabel.horizontalAlignmentMode = .center
+        reloadLabel.zPosition = 63
+        reloadButton.addChild(reloadLabel)
+
+        sprintButton.fillColor = SKColor.black.withAlphaComponent(0.55)
+        sprintButton.strokeColor = SKColor.cyan.withAlphaComponent(0.55)
+        sprintButton.lineWidth = 1.5
+        sprintButton.zPosition = 62
+        controlsLayer.addChild(sprintButton)
+
+        sprintLabel.text = "RUN"
+        sprintLabel.fontSize = 11
+        sprintLabel.fontColor = .cyan
+        sprintLabel.verticalAlignmentMode = .center
+        sprintLabel.horizontalAlignmentMode = .center
+        sprintLabel.zPosition = 63
+        sprintButton.addChild(sprintLabel)
+    }
+
+    private func buildTopHUD() {
+        topHudPanel.fillColor = SKColor.black.withAlphaComponent(0.62)
+        topHudPanel.strokeColor = SKColor.white.withAlphaComponent(0.14)
+        topHudPanel.lineWidth = 1
+        topHudPanel.zPosition = 79
+        hudLayer.addChild(topHudPanel)
+
+        hudPrimaryLabel.fontSize = 11.5
+        hudPrimaryLabel.fontColor = .white
+        hudPrimaryLabel.horizontalAlignmentMode = .left
+        hudPrimaryLabel.zPosition = 81
+        hudLayer.addChild(hudPrimaryLabel)
+
+        hudSecondaryLabel.fontSize = 10.5
+        hudSecondaryLabel.fontColor = SKColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 1.0)
+        hudSecondaryLabel.horizontalAlignmentMode = .left
+        hudSecondaryLabel.zPosition = 81
+        hudLayer.addChild(hudSecondaryLabel)
+
+        ammoHudLabel.fontSize = 12
+        ammoHudLabel.fontColor = SKColor(red: 1.0, green: 0.72, blue: 0.25, alpha: 1.0)
+        ammoHudLabel.horizontalAlignmentMode = .left
+        ammoHudLabel.zPosition = 81
+        hudLayer.addChild(ammoHudLabel)
 
         updateHUD()
+    }
+
+    func applyScreenMetrics(size: CGSize, topInset: CGFloat) {
+        currentTopInset = max(topInset, 54)
+        let topBarY = size.height - currentTopInset - 26
+
+        let panelWidth = min(size.width - 130, 275)
+        let panelHeight: CGFloat = 54
+        topHudPanel.path = CGPath(
+            roundedRect: CGRect(x: 14, y: topBarY - 12, width: max(panelWidth, 180), height: panelHeight),
+            cornerWidth: 12,
+            cornerHeight: 12,
+            transform: nil
+        )
+
+        hudPrimaryLabel.position = CGPoint(x: 24, y: topBarY + 24)
+        ammoHudLabel.position = CGPoint(x: 24, y: topBarY + 8)
+        hudSecondaryLabel.position = CGPoint(x: 24, y: topBarY - 6)
+
+        moveStickCenter = CGPoint(x: 92, y: 128)
+        aimStickCenter = CGPoint(x: size.width - 92, y: 128)
+
+        resetMoveStickVisuals()
+        resetAimStickVisuals()
+
+        fireButton.position = CGPoint(x: size.width - 78, y: 224)
+        reloadButton.position = CGPoint(x: size.width - 142, y: 205)
+        sprintButton.position = CGPoint(x: 156, y: 196)
+
+        let playRect = CGRect(
+            x: 18,
+            y: 26,
+            width: max(size.width - 36, 100),
+            height: max(size.height - currentTopInset - 54, 100)
+        )
+        let borderBody = SKPhysicsBody(edgeLoopFrom: playRect)
+        borderBody.friction = 0.45
+        physicsBody = borderBody
+    }
+
+    private func resetMoveStickVisuals() {
+        moveBaseRing.position = moveStickCenter
+        moveKnob.position = moveStickCenter
+        moveVector = .zero
+    }
+
+    private func resetAimStickVisuals() {
+        aimBaseRing.position = aimStickCenter
+        aimKnob.position = aimStickCenter
+        aimVector = .zero
+        hasManualAim = false
     }
 
     private func configureWaveForMode() {
         switch mode {
         case .survival:
-            enemiesRemainingInWave = 8 + wave * 5
+            zombiesTotalInWave = 10 + wave * 6
         case .classic:
-            let classicWaves = [6, 10, 14, 20]
-            enemiesRemainingInWave = classicWaves[min(wave - 1, classicWaves.count - 1)]
+            let classicWaves = [8, 12, 16, 24]
+            zombiesTotalInWave = classicWaves[min(wave - 1, classicWaves.count - 1)]
         }
+        zombiesSpawnedInWave = 0
+        zombiesRemainingInWave = zombiesTotalInWave
     }
 
-    private func spawnWaveEnemies() {
-        let count = min(enemiesRemainingInWave, 8)
-        for i in 0..<count {
-            let enemy = makeEnemyNode()
-            enemy.name = "enemy"
-            enemy.zPosition = 8
-            enemy.userData = ["hp": 60 + wave * 10]
+    private func zombieSpawnInterval() -> TimeInterval {
+        let base: TimeInterval = (mode == .survival) ? 1.45 : 1.65
+        return max(0.55, base - TimeInterval(wave - 1) * 0.12)
+    }
 
-            let xPos = CGFloat.random(in: size.width * 0.24 ... size.width * 0.76)
-            let yPos = min(size.height - 90, size.height * 0.72 + CGFloat(i) * 24)
-            enemy.position = CGPoint(x: xPos, y: yPos)
+    private func spawnZombieBatch(count: Int) {
+        let activeZombies = actorsLayer.children.filter { $0.name == "zombie" }.count
+        let allowedByWave = zombiesTotalInWave - zombiesSpawnedInWave
+        let allowedByScreen = max(0, 10 - activeZombies)
+        let actualCount = min(count, allowedByWave, allowedByScreen)
+        guard actualCount > 0 else { return }
 
-            let body = SKPhysicsBody(circleOfRadius: 13)
-            body.mass = 1.4
-            body.linearDamping = 4.0
-            body.angularDamping = 4.0
+        for i in 0..<actualCount {
+            zombiesSpawnedInWave += 1
+            let variant = (wave + i) % 4
+            let isRunner = (variant == 1)
+            let isBrute = (variant == 3 && wave >= 2)
+
+            let zombie = makeDetailedZombie(isRunner: isRunner, isBrute: isBrute)
+            zombie.name = "zombie"
+            zombie.zPosition = 8
+
+            let baseHp = isBrute ? (130 + wave * 20) : (isRunner ? (45 + wave * 8) : (65 + wave * 11))
+            zombie.userData = [
+                "hp": baseHp,
+                "maxHp": baseHp,
+                "runner": isRunner,
+                "brute": isBrute,
+                "walkSeed": CGFloat.random(in: 0...6.28),
+                "lastLunged": TimeInterval(0)
+            ]
+
+            // Появление по периметру/верхней части улицы
+            let edgeChoice = Int.random(in: 0...2)
+            let spawnPoint: CGPoint
+            if edgeChoice == 0 {
+                spawnPoint = CGPoint(x: CGFloat.random(in: size.width * 0.2 ... size.width * 0.8), y: size.height - currentTopInset - 65)
+            } else if edgeChoice == 1 {
+                spawnPoint = CGPoint(x: 34, y: CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70))
+            } else {
+                spawnPoint = CGPoint(x: size.width - 34, y: CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70))
+            }
+            zombie.position = spawnPoint
+
+            let radius: CGFloat = isBrute ? 16 : (isRunner ? 12 : 13.5)
+            let body = SKPhysicsBody(circleOfRadius: radius)
+            body.mass = isBrute ? 2.4 : (isRunner ? 1.15 : 1.45)
+            body.linearDamping = 3.8
+            body.angularDamping = 4.2
             body.friction = 0.4
-            body.restitution = 0.25
+            body.restitution = 0.2
             body.categoryBitMask = Category.enemy
             body.collisionBitMask = Category.player | Category.enemy | Category.obstacle
             body.contactTestBitMask = Category.bullet | Category.player
-            enemy.physicsBody = body
-            worldLayer.addChild(enemy)
+            zombie.physicsBody = body
+            actorsLayer.addChild(zombie)
         }
     }
 
-    private func makeEnemyNode() -> SKNode {
+    private func makeDetailedZombie(isRunner: Bool, isBrute: Bool) -> SKNode {
         let root = SKNode()
+        let radius: CGFloat = isBrute ? 16 : (isRunner ? 12 : 13.5)
 
-        let shadow = SKShapeNode(circleOfRadius: 15)
-        shadow.position = CGPoint(x: 1, y: -2)
-        shadow.fillColor = SKColor.black.withAlphaComponent(0.4)
+        let shadow = SKShapeNode(circleOfRadius: radius + 2.5)
+        shadow.position = CGPoint(x: 1.5, y: -3)
+        shadow.fillColor = SKColor.black.withAlphaComponent(0.45)
         shadow.strokeColor = .clear
-        shadow.zPosition = -1
+        shadow.zPosition = -2
         root.addChild(shadow)
 
-        let torso = SKShapeNode(circleOfRadius: 13)
-        torso.fillColor = SKColor(red: 0.78, green: 0.18, blue: 0.18, alpha: 1.0)
-        torso.strokeColor = SKColor(red: 0.35, green: 0.05, blue: 0.05, alpha: 1.0)
-        torso.lineWidth = 1.8
-        root.addChild(torso)
+        let skinColor = isBrute
+            ? SKColor(red: 0.34, green: 0.46, blue: 0.32, alpha: 1.0)
+            : SKColor(red: 0.42, green: 0.56, blue: 0.36, alpha: 1.0)
 
-        let core = SKShapeNode(circleOfRadius: 5)
-        core.fillColor = SKColor(red: 1.0, green: 0.55, blue: 0.45, alpha: 0.85)
-        core.strokeColor = .clear
-        core.zPosition = 1
-        root.addChild(core)
+        let shirtColor = isBrute
+            ? SKColor(red: 0.28, green: 0.16, blue: 0.16, alpha: 1.0)
+            : (isRunner
+                ? SKColor(red: 0.58, green: 0.22, blue: 0.18, alpha: 1.0)
+                : SKColor(red: 0.25, green: 0.29, blue: 0.34, alpha: 1.0))
+
+        // Вытянутые руки зомби вперёд
+        for side in [-1.0, 1.0] as [CGFloat] {
+            let arm = SKShapeNode(rectOf: CGSize(width: 13, height: 5), cornerRadius: 2)
+            arm.position = CGPoint(x: radius * 0.85, y: side * (radius * 0.65))
+            arm.fillColor = skinColor
+            arm.strokeColor = SKColor.black.withAlphaComponent(0.75)
+            arm.lineWidth = 1
+            arm.zPosition = 0
+            root.addChild(arm)
+        }
+
+        // Плечи / торс
+        let shoulders = SKShapeNode(rectOf: CGSize(width: radius * 1.55, height: radius * 2.2), cornerRadius: 8)
+        shoulders.fillColor = shirtColor
+        shoulders.strokeColor = SKColor.black.withAlphaComponent(0.85)
+        shoulders.lineWidth = 1.5
+        shoulders.zPosition = 1
+        root.addChild(shoulders)
+
+        // Голова зомби
+        let head = SKShapeNode(circleOfRadius: radius * 0.66)
+        head.fillColor = skinColor
+        head.strokeColor = SKColor.black.withAlphaComponent(0.8)
+        head.lineWidth = 1.3
+        head.zPosition = 2
+        root.addChild(head)
 
         return root
     }
 
+    // MARK: - Touch handling (COD Mobile style)
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = touches.first else { return }
-        targetPosition = touch.location(in: self)
+        for touch in touches {
+            let loc = touch.location(in: self)
+
+            if hypot(loc.x - fireButton.position.x, loc.y - fireButton.position.y) <= 46 {
+                isFireHeld = true
+                fireButton.fillColor = SKColor(red: 1.0, green: 0.32, blue: 0.22, alpha: 0.85)
+                continue
+            }
+
+            if hypot(loc.x - reloadButton.position.x, loc.y - reloadButton.position.y) <= 34 {
+                triggerReload()
+                continue
+            }
+
+            if hypot(loc.x - sprintButton.position.x, loc.y - sprintButton.position.y) <= 34 {
+                isSprinting.toggle()
+                sprintButton.fillColor = isSprinting
+                    ? SKColor.cyan.withAlphaComponent(0.35)
+                    : SKColor.black.withAlphaComponent(0.55)
+                updateHUD()
+                continue
+            }
+
+            if loc.x < size.width * 0.5 && moveTouch == nil {
+                moveTouch = touch
+                moveStickCenter = CGPoint(x: max(72, min(loc.x, size.width * 0.42)), y: max(90, min(loc.y, size.height * 0.45)))
+                moveBaseRing.position = moveStickCenter
+                updateMoveStick(with: loc)
+            } else if aimTouch == nil {
+                aimTouch = touch
+                aimStickCenter = CGPoint(x: max(size.width * 0.58, min(loc.x, size.width - 72)), y: max(90, min(loc.y, size.height * 0.45)))
+                aimBaseRing.position = aimStickCenter
+                hasManualAim = true
+                updateAimStick(with: loc)
+            }
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = touches.first else { return }
-        targetPosition = touch.location(in: self)
-    }
-
-    override func update(_ currentTime: TimeInterval) {
-        if let target = targetPosition, let pBody = playerContainer.physicsBody {
-            let dx = target.x - playerContainer.position.x
-            let dy = target.y - playerContainer.position.y
-            let dist = hypot(dx, dy)
-            if dist > 4 {
-                let dirX = dx / dist
-                let dirY = dy / dist
-                pBody.applyForce(CGVector(dx: dirX * 980, dy: dirY * 980))
-                aimAngle = atan2(dirY, dirX)
+        for touch in touches {
+            let loc = touch.location(in: self)
+            if touch == moveTouch {
+                updateMoveStick(with: loc)
+            } else if touch == aimTouch {
+                hasManualAim = true
+                updateAimStick(with: loc)
             }
         }
+    }
 
-        let targetEnemy = nearestEnemy()
-        if let enemy = targetEnemy {
-            let dx = enemy.position.x - playerContainer.position.x
-            let dy = enemy.position.y - playerContainer.position.y
-            aimAngle = atan2(dy, dx)
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let loc = touch.location(in: self)
+            if hypot(loc.x - fireButton.position.x, loc.y - fireButton.position.y) <= 52 {
+                isFireHeld = false
+                fireButton.fillColor = SKColor(red: 0.90, green: 0.24, blue: 0.18, alpha: 0.48)
+            }
+            if touch == moveTouch {
+                moveTouch = nil
+                resetMoveStickVisuals()
+            } else if touch == aimTouch {
+                aimTouch = nil
+                resetAimStickVisuals()
+            }
         }
-        playerContainer.zRotation = aimAngle
+        if touches.count == event?.allTouches?.count {
+            isFireHeld = false
+            fireButton.fillColor = SKColor(red: 0.90, green: 0.24, blue: 0.18, alpha: 0.48)
+        }
+    }
 
-        if currentTime - lastShotTime >= weapon.fireRate, let enemy = targetEnemy {
-            fireAt(enemy)
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchesEnded(touches, with: event)
+    }
+
+    private func updateMoveStick(with loc: CGPoint) {
+        let maxRadius: CGFloat = 46
+        let dx = loc.x - moveStickCenter.x
+        let dy = loc.y - moveStickCenter.y
+        let dist = hypot(dx, dy)
+        let clamped = min(dist, maxRadius)
+        let angle = atan2(dy, dx)
+
+        let knobX = moveStickCenter.x + cos(angle) * clamped
+        let knobY = moveStickCenter.y + sin(angle) * clamped
+        moveKnob.position = CGPoint(x: knobX, y: knobY)
+
+        let norm = clamped / maxRadius
+        moveVector = CGVector(dx: cos(angle) * norm, dy: sin(angle) * norm)
+    }
+
+    private func updateAimStick(with loc: CGPoint) {
+        let maxRadius: CGFloat = 42
+        let dx = loc.x - aimStickCenter.x
+        let dy = loc.y - aimStickCenter.y
+        let dist = hypot(dx, dy)
+        let clamped = min(dist, maxRadius)
+        let angle = atan2(dy, dx)
+
+        let knobX = aimStickCenter.x + cos(angle) * clamped
+        let knobY = aimStickCenter.y + sin(angle) * clamped
+        aimKnob.position = CGPoint(x: knobX, y: knobY)
+
+        let norm = clamped / maxRadius
+        aimVector = CGVector(dx: cos(angle) * norm, dy: sin(angle) * norm)
+        if norm > 0.15 {
+            aimAngle = angle
+        }
+    }
+
+    private func triggerReload() {
+        guard !godMode, !isReloading, ammoInMag < weapon.magazineSize, reserveAmmo > 0 else { return }
+        isReloading = true
+        reloadEndTime = CACurrentMediaTime() + 1.05
+        updateHUD()
+    }
+
+    // MARK: - Main 60 FPS loop
+
+    override func update(_ currentTime: TimeInterval) {
+        if isReloading && currentTime >= reloadEndTime {
+            let needed = weapon.magazineSize - ammoInMag
+            let taken = min(needed, reserveAmmo)
+            ammoInMag += taken
+            reserveAmmo -= taken
+            isReloading = false
+            updateHUD()
+        }
+
+        // Постоянная периодичность подкрепления зомби
+        if currentTime - lastZombieSpawnTime >= zombieSpawnInterval() {
+            spawnZombieBatch(count: 1 + (wave >= 3 ? 1 : 0))
+            lastZombieSpawnTime = currentTime
+        }
+
+        // Периодическая волна рывков/нападений зомби на игрока
+        let shouldTriggerAssault = (currentTime - lastZombieAssaultTime >= 4.2)
+        if shouldTriggerAssault {
+            lastZombieAssaultTime = currentTime
+        }
+
+        // Механика движения и анимации шагов героя
+        let moveMag = hypot(moveVector.dx, moveVector.dy)
+        if let pBody = playerNode.physicsBody {
+            let speedForce: CGFloat = isSprinting ? 1560 : 1060
+            pBody.applyForce(CGVector(dx: moveVector.dx * speedForce, dy: moveVector.dy * speedForce))
+        }
+
+        if moveMag > 0.12 {
+            let stepRate: CGFloat = isSprinting ? 0.28 : 0.18
+            walkPhase += stepRate * (0.5 + moveMag * 0.7)
+            playerBodyGroup.position = CGPoint(x: 0, y: sin(walkPhase * 2) * 1.6)
+            playerBodyGroup.setScale(1.0 + cos(walkPhase * 2) * 0.025)
+
+            let stepInterval: TimeInterval = isSprinting ? 0.22 : 0.34
+            if currentTime - lastFootstepTime >= stepInterval {
+                spawnFootstepMark(at: playerNode.position, angle: atan2(moveVector.dy, moveVector.dx))
+                lastFootstepTime = currentTime
+            }
+        } else {
+            playerBodyGroup.position = .zero
+            playerBodyGroup.setScale(1.0)
+        }
+
+        // Прицеливание
+        let nearest = nearestZombie()
+        if hasManualAim && hypot(aimVector.dx, aimVector.dy) > 0.15 {
+            aimAngle = atan2(aimVector.dy, aimVector.dx)
+        } else if let target = nearest {
+            let dx = target.position.x - playerNode.position.x
+            let dy = target.position.y - playerNode.position.y
+            aimAngle = atan2(dy, dx)
+        } else if moveMag > 0.15 {
+            aimAngle = atan2(moveVector.dy, moveVector.dx)
+        }
+        playerNode.zRotation = aimAngle
+
+        // Стрельба
+        let wantsToFire = isFireHeld || (hasManualAim && hypot(aimVector.dx, aimVector.dy) > 0.75)
+        if wantsToFire && !isReloading && currentTime - lastShotTime >= weapon.fireRate {
+            fireWeapon()
             lastShotTime = currentTime
         }
 
-        let desiredEnemySpeed: CGFloat = (mode == .survival ? 96 + CGFloat(wave) * 8 : 88)
-        for node in worldLayer.children where node.name == "enemy" {
-            guard let eBody = node.physicsBody else { continue }
-            let dx = playerContainer.position.x - node.position.x
-            let dy = playerContainer.position.y - node.position.y
+        // Поведение зомби: преследование + периодические рывки нападения
+        let baseZombieSpeed: CGFloat = (mode == .survival ? 92 + CGFloat(wave) * 7.5 : 85)
+        for node in actorsLayer.children where node.name == "zombie" {
+            guard let zBody = node.physicsBody else { continue }
+            let dx = playerNode.position.x - node.position.x
+            let dy = playerNode.position.y - node.position.y
             let dist = max(hypot(dx, dy), 1)
             let dirX = dx / dist
             let dirY = dy / dist
             node.zRotation = atan2(dirY, dirX)
 
-            let vx = dirX * desiredEnemySpeed
-            let vy = dirY * desiredEnemySpeed
-            eBody.applyForce(CGVector(dx: (vx - eBody.velocity.dx) * 3.5, dy: (vy - eBody.velocity.dy) * 3.5))
+            let walkSeed = node.userData?["walkSeed"] as? CGFloat ?? 0
+            let wobble = sin(CGFloat(currentTime) * 8.0 + walkSeed) * 0.14
+            node.zRotation += wobble
+
+            let isRunner = node.userData?["runner"] as? Bool ?? false
+            let isBrute = node.userData?["brute"] as? Bool ?? false
+            let speedMult: CGFloat = isRunner ? 1.35 : (isBrute ? 0.74 : 1.0)
+
+            let vx = dirX * baseZombieSpeed * speedMult
+            let vy = dirY * baseZombieSpeed * speedMult
+            zBody.applyForce(CGVector(dx: (vx - zBody.velocity.dx) * 3.6, dy: (vy - zBody.velocity.dy) * 3.6))
+
+            if shouldTriggerAssault && dist < 240 {
+                let lastLunged = node.userData?["lastLunged"] as? TimeInterval ?? 0
+                if currentTime - lastLunged >= 3.5 {
+                    node.userData?["lastLunged"] = currentTime
+                    zBody.applyImpulse(CGVector(dx: dirX * 135, dy: dirY * 135))
+                    node.run(.sequence([
+                        .colorize(with: .red, colorBlendFactor: 0.55, duration: 0.08),
+                        .colorize(withColorBlendFactor: 0.0, duration: 0.14)
+                    ]))
+                }
+            }
         }
 
-        if enemiesRemainingInWave <= 0 {
+        // Возврат микротряски камеры
+        if hypot(cameraShakeOffset.x, cameraShakeOffset.y) > 0.2 {
+            cameraShakeOffset.x *= 0.65
+            cameraShakeOffset.y *= 0.65
+            actorsLayer.position = cameraShakeOffset
+            fxLayer.position = cameraShakeOffset
+        } else {
+            cameraShakeOffset = .zero
+            actorsLayer.position = .zero
+            fxLayer.position = .zero
+        }
+
+        // Завершение волны
+        if zombiesRemainingInWave <= 0 {
             wave += 1
             if mode == .classic && wave > 4 {
                 onGameOver?(score + 500, wave - 1)
                 return
             }
             if mode == .classic && !godMode {
-                hp = min(100, hp + 25)
+                hp = min(maxHp, hp + 25)
             }
             configureWaveForMode()
-            spawnWaveEnemies()
+            spawnZombieBatch(count: min(4, zombiesRemainingInWave))
             updateHUD()
         }
     }
 
-    private func nearestEnemy() -> SKNode? {
-        worldLayer.children
-            .filter { $0.name == "enemy" }
+    private func spawnFootstepMark(at pos: CGPoint, angle: CGFloat) {
+        let mark = SKShapeNode(rectOf: CGSize(width: 6, height: 3), cornerRadius: 1)
+        mark.position = pos
+        mark.zRotation = angle
+        mark.fillColor = SKColor.black.withAlphaComponent(0.22)
+        mark.strokeColor = .clear
+        mark.zPosition = -14
+        decalsLayer.addChild(mark)
+        mark.run(.sequence([.wait(forDuration: 2.2), .fadeOut(withDuration: 0.5), .removeFromParent()]))
+        if decalsLayer.children.count > 45 {
+            decalsLayer.children.first?.removeFromParent()
+        }
+    }
+
+    private func nearestZombie() -> SKNode? {
+        actorsLayer.children
+            .filter { $0.name == "zombie" }
             .min {
-                hypot($0.position.x - playerContainer.position.x, $0.position.y - playerContainer.position.y) <
-                hypot($1.position.x - playerContainer.position.x, $1.position.y - playerContainer.position.y)
+                hypot($0.position.x - playerNode.position.x, $0.position.y - playerNode.position.y) <
+                hypot($1.position.x - playerNode.position.x, $1.position.y - playerNode.position.y)
             }
     }
 
-    private func fireAt(_ enemy: SKNode) {
+    private func fireWeapon() {
         if !godMode {
             if ammoInMag <= 0 {
-                if reserveAmmo > 0 {
-                    let take = min(weapon.magazineSize, reserveAmmo)
-                    ammoInMag = take
-                    reserveAmmo -= take
-                } else {
-                    return
-                }
+                triggerReload()
+                return
             }
             ammoInMag -= 1
+            if ammoInMag == 0 && reserveAmmo > 0 {
+                triggerReload()
+            }
         }
 
-        let dx = enemy.position.x - playerContainer.position.x
-        let dy = enemy.position.y - playerContainer.position.y
-        let dist = max(hypot(dx, dy), 1)
-        let dirX = dx / dist
-        let dirY = dy / dist
+        let spread: CGFloat = isSprinting ? 0.095 : 0.03
+        let shotAngle = aimAngle + CGFloat.random(in: -spread...spread)
+        let dirX = cos(shotAngle)
+        let dirY = sin(shotAngle)
 
-        playerContainer.physicsBody?.applyImpulse(CGVector(dx: -dirX * weapon.recoilImpulse, dy: -dirY * weapon.recoilImpulse))
-        spawnMuzzleFlash(at: CGPoint(x: playerContainer.position.x + dirX * 24, y: playerContainer.position.y + dirY * 24), angle: atan2(dirY, dirX))
+        playerNode.physicsBody?.applyImpulse(CGVector(dx: -dirX * weapon.recoilImpulse * 0.75, dy: -dirY * weapon.recoilImpulse * 0.75))
+
+        weaponBarrelNode?.run(.sequence([
+            .moveBy(x: -3.5, y: 0, duration: 0.03),
+            .moveBy(x: 3.5, y: 0, duration: 0.05)
+        ]))
+        cameraShakeOffset = CGPoint(x: -dirX * 2.5, y: -dirY * 2.5)
+
+        let muzzlePos = CGPoint(
+            x: playerNode.position.x + dirX * 28,
+            y: playerNode.position.y + dirY * 28
+        )
+        spawnMuzzleFlash(at: muzzlePos, angle: shotAngle)
         spawnShellCasing(dirX: dirX, dirY: dirY)
 
-        let tracer = SKShapeNode(rectOf: CGSize(width: 14, height: 3.5), cornerRadius: 1.5)
-        tracer.fillColor = godMode ? SKColor(red: 0.35, green: 0.92, blue: 1.0, alpha: 1.0) : SKColor(red: 1.0, green: 0.82, blue: 0.25, alpha: 1.0)
+        let tracer = SKShapeNode(rectOf: CGSize(width: 18, height: 3.5), cornerRadius: 1.5)
+        tracer.fillColor = godMode
+            ? SKColor(red: 0.35, green: 0.94, blue: 1.0, alpha: 1.0)
+            : SKColor(red: 1.0, green: 0.80, blue: 0.22, alpha: 1.0)
         tracer.strokeColor = .clear
-        tracer.position = CGPoint(x: playerContainer.position.x + dirX * 22, y: playerContainer.position.y + dirY * 22)
-        tracer.zRotation = atan2(dirY, dirX)
+        tracer.position = muzzlePos
+        tracer.zRotation = shotAngle
         tracer.name = "bullet"
         tracer.zPosition = 12
         tracer.userData = ["dirX": dirX, "dirY": dirY]
@@ -447,56 +1051,64 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         bBody.contactTestBitMask = Category.enemy | Category.obstacle
         bBody.collisionBitMask = Category.none
         tracer.physicsBody = bBody
-        worldLayer.addChild(tracer)
+        actorsLayer.addChild(tracer)
 
-        tracer.run(.sequence([.wait(forDuration: 1.2), .removeFromParent()]))
+        tracer.run(.sequence([.wait(forDuration: 1.15), .removeFromParent()]))
         updateHUD()
     }
 
     private func spawnMuzzleFlash(at point: CGPoint, angle: CGFloat) {
-        let flash = SKShapeNode(circleOfRadius: 7)
+        let flash = SKShapeNode(ellipseOf: CGSize(width: 16, height: 9))
         flash.position = point
-        flash.fillColor = SKColor(red: 1.0, green: 0.85, blue: 0.35, alpha: 0.95)
+        flash.fillColor = SKColor(red: 1.0, green: 0.86, blue: 0.35, alpha: 0.95)
         flash.strokeColor = .clear
         flash.zRotation = angle
         fxLayer.addChild(flash)
-        flash.run(.sequence([.fadeOut(withDuration: 0.06), .removeFromParent()]))
+        flash.run(.sequence([.fadeOut(withDuration: 0.055), .removeFromParent()]))
     }
 
-    private func spawnHitSpark(at point: CGPoint, color: SKColor) {
-        let spark = SKShapeNode(circleOfRadius: 6)
-        spark.position = point
-        spark.fillColor = color
-        spark.strokeColor = .clear
-        fxLayer.addChild(spark)
-        spark.run(.sequence([
-            .scale(to: 1.7, duration: 0.08),
-            .fadeOut(withDuration: 0.08),
+    private func spawnHitMarker(at point: CGPoint, kill: Bool) {
+        let color: SKColor = kill ? SKColor(red: 1.0, green: 0.22, blue: 0.20, alpha: 1.0) : .white
+        let marker = SKNode()
+        marker.position = point
+        marker.zPosition = 30
+
+        for rot in [.pi / 4, -.pi / 4] as [CGFloat] {
+            let bar = SKShapeNode(rectOf: CGSize(width: 12, height: 2), cornerRadius: 1)
+            bar.fillColor = color
+            bar.strokeColor = .clear
+            bar.zRotation = rot
+            marker.addChild(bar)
+        }
+        fxLayer.addChild(marker)
+        marker.run(.sequence([
+            .scale(to: kill ? 1.35 : 1.1, duration: 0.06),
+            .fadeOut(withDuration: 0.09),
             .removeFromParent()
         ]))
     }
 
     private func spawnShellCasing(dirX: CGFloat, dirY: CGFloat) {
-        let casing = SKShapeNode(rectOf: CGSize(width: 5, height: 2.5))
-        casing.fillColor = SKColor(red: 0.95, green: 0.78, blue: 0.22, alpha: 1.0)
+        let casing = SKShapeNode(rectOf: CGSize(width: 5.5, height: 2.5))
+        casing.fillColor = SKColor(red: 0.96, green: 0.78, blue: 0.22, alpha: 1.0)
         casing.strokeColor = .clear
-        casing.position = playerContainer.position
+        casing.position = playerNode.position
         casing.zPosition = 4
 
         let perpX = -dirY
         let perpY = dirX
-        let cBody = SKPhysicsBody(rectangleOf: CGSize(width: 5, height: 2.5))
+        let cBody = SKPhysicsBody(rectangleOf: CGSize(width: 5.5, height: 2.5))
         cBody.mass = 0.02
-        cBody.linearDamping = 6.0
-        cBody.angularDamping = 6.0
+        cBody.linearDamping = 6.5
+        cBody.angularDamping = 6.5
         cBody.categoryBitMask = Category.debris
         cBody.collisionBitMask = Category.obstacle
-        cBody.applyImpulse(CGVector(dx: perpX * 8 + CGFloat.random(in: -2...2), dy: perpY * 8 + CGFloat.random(in: -2...2)))
-        cBody.applyAngularImpulse(CGFloat.random(in: -0.05...0.05))
+        cBody.applyImpulse(CGVector(dx: perpX * 9 + CGFloat.random(in: -2...2), dy: perpY * 9 + CGFloat.random(in: -2...2)))
+        cBody.applyAngularImpulse(CGFloat.random(in: -0.06...0.06))
         casing.physicsBody = cBody
         fxLayer.addChild(casing)
 
-        casing.run(.sequence([.wait(forDuration: 1.8), .fadeOut(withDuration: 0.3), .removeFromParent()]))
+        casing.run(.sequence([.wait(forDuration: 1.6), .fadeOut(withDuration: 0.25), .removeFromParent()]))
     }
 
     func didBegin(_ contact: SKPhysicsContact) {
@@ -506,40 +1118,50 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         if (a.categoryBitMask == Category.bullet && b.categoryBitMask == Category.enemy) ||
            (b.categoryBitMask == Category.bullet && a.categoryBitMask == Category.enemy) {
             let bulletNode = a.categoryBitMask == Category.bullet ? a.node : b.node
-            let enemyNode = a.categoryBitMask == Category.enemy ? a.node : b.node
+            let zombieNode = a.categoryBitMask == Category.enemy ? a.node : b.node
 
             let dirX = bulletNode?.userData?["dirX"] as? CGFloat ?? 0
             let dirY = bulletNode?.userData?["dirY"] as? CGFloat ?? 0
-            let hitPos = bulletNode?.position ?? enemyNode?.position ?? .zero
+            let hitPos = bulletNode?.position ?? zombieNode?.position ?? .zero
             bulletNode?.removeFromParent()
 
-            spawnHitSpark(at: hitPos, color: godMode ? .cyan : .yellow)
+            guard let zombie = zombieNode else { return }
+            let mult: CGFloat = godMode ? 1.85 : 1.0
+            zombie.physicsBody?.applyImpulse(CGVector(dx: dirX * weapon.knockbackImpulse * mult, dy: dirY * weapon.knockbackImpulse * mult))
 
-            guard let enemy = enemyNode else { return }
-            let mult: CGFloat = godMode ? 1.8 : 1.0
-            enemy.physicsBody?.applyImpulse(CGVector(dx: dirX * weapon.knockbackImpulse * mult, dy: dirY * weapon.knockbackImpulse * mult))
+            var zHp = zombie.userData?["hp"] as? Int ?? 50
+            let dmg = weapon.damage * (godMode ? 2 : 1)
+            zHp -= dmg
+            zombie.userData?["hp"] = zHp
 
-            var eHp = enemy.userData?["hp"] as? Int ?? 50
-            eHp -= weapon.damage
-            enemy.userData?["hp"] = eHp
+            zombie.run(.sequence([
+                .colorize(with: .white, colorBlendFactor: 0.65, duration: 0.04),
+                .colorize(withColorBlendFactor: 0.0, duration: 0.06)
+            ]))
 
-            if eHp <= 0 {
-                spawnHitSpark(at: enemy.position, color: SKColor(red: 1.0, green: 0.32, blue: 0.24, alpha: 0.95))
-                enemy.removeFromParent()
-                enemiesRemainingInWave = max(0, enemiesRemainingInWave - 1)
-                score += weapon.damage * (godMode ? 2 : 1)
+            if zHp <= 0 {
+                spawnHitMarker(at: zombie.position, kill: true)
+                zombie.removeFromParent()
+                zombiesRemainingInWave = max(0, zombiesRemainingInWave - 1)
+                zombiesKilled += 1
+                score += dmg * 2
                 updateHUD()
+            } else {
+                spawnHitMarker(at: hitPos, kill: false)
             }
         }
 
         if (a.categoryBitMask == Category.player && b.categoryBitMask == Category.enemy) ||
            (b.categoryBitMask == Category.player && a.categoryBitMask == Category.enemy) {
-            let enemyNode = a.categoryBitMask == Category.enemy ? a.node : b.node
-            enemyNode?.removeFromParent()
-            enemiesRemainingInWave = max(0, enemiesRemainingInWave - 1)
+            let zombieNode = a.categoryBitMask == Category.enemy ? a.node : b.node
+            zombieNode?.removeFromParent()
+            zombiesRemainingInWave = max(0, zombiesRemainingInWave - 1)
 
             if !godMode {
-                hp -= (mode == .survival ? 12 : 8)
+                let isBrute = zombieNode?.userData?["brute"] as? Bool ?? false
+                let baseDmg = isBrute ? 20 : 12
+                hp -= (mode == .survival ? baseDmg : max(8, baseDmg - 4))
+                cameraShakeOffset = CGPoint(x: CGFloat.random(in: -8...8), y: CGFloat.random(in: -8...8))
                 if hp <= 0 {
                     onGameOver?(score, wave)
                 }
@@ -550,8 +1172,19 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
     private func updateHUD() {
         let hpText = godMode ? "HP: ∞" : "HP: \(max(hp, 0))"
-        let ammoText = godMode ? "ПАТРОНЫ: ∞" : "БК: \(ammoInMag)/\(reserveAmmo)"
-        hudLabel.text = "\(mode.rawValue.uppercased()) | \(hpText) | \(ammoText) | ВОЛНА: \(wave)"
-        godBadge.text = godMode ? "GOD MODE: АКТИВЕН (БЕССМЕРТИЕ + ∞ БК)" : ""
+        let ammoText: String
+        if godMode {
+            ammoText = "БК: ∞"
+        } else if isReloading {
+            ammoText = "ПЕРЕЗАРЯДКА..."
+        } else {
+            ammoText = "БК: \(ammoInMag)/\(reserveAmmo)"
+        }
+
+        hudPrimaryLabel.text = "\(mode.rawValue.uppercased()) | \(hpText) | ЗОМБИ: \(zombiesRemainingInWave)"
+        ammoHudLabel.text = "\(weapon.name.uppercased()) | \(ammoText) | ВОЛНА \(wave)"
+        hudSecondaryLabel.text = godMode
+            ? "GOD MODE • УБИТО: \(zombiesKilled) • ОЧКИ: \(score)"
+            : "УБИТО: \(zombiesKilled) • ОЧКИ: \(score) • \(isSprinting ? "СПРИНТ" : "ТАКТИКА")"
     }
 }
