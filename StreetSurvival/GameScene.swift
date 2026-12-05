@@ -29,15 +29,17 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private var sidewalkTexture: SKTexture?
     private var puddleTexture: SKTexture?
 
-    // Игрок и анимация движения
+    // Фигурка оперативника и анимация движения
     private let playerNode = SKNode()
     private let playerBodyGroup = SKNode()
+    private let playerLeftArm = SKNode()
+    private let playerRightArm = SKNode()
     private var weaponBarrelNode: SKShapeNode?
     private var godAuraNode: SKShapeNode?
     private var walkPhase: CGFloat = 0
     private var lastFootstepTime: TimeInterval = 0
 
-    // Состояние матча и периодичность нападения зомби
+    // Состояние матча и периодичность атак зомби
     private var hp: Int = 100
     private var maxHp: Int = 100
     private var ammoInMag: Int = 30
@@ -60,7 +62,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private var hasManualAim: Bool = false
     private var cameraShakeOffset: CGPoint = .zero
 
-    // Органы управления в стиле COD Mobile
+    // Управление в стиле COD Mobile
     private var moveTouch: UITouch?
     private var aimTouch: UITouch?
     private var moveStickCenter: CGPoint = .zero
@@ -114,7 +116,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
         buildProceduralTextures(view: view)
         buildStreetEnvironment()
-        buildPlayer()
+        buildPlayerHuman()
         buildCodControls()
         buildTopHUD()
         applyScreenMetrics(size: size, topInset: currentTopInset)
@@ -371,59 +373,139 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         return root
     }
 
-    private func buildPlayer() {
+    // MARK: - Фигурка оперативника-человечка
+
+    private func buildPlayerHuman() {
         playerNode.removeAllChildren()
         playerBodyGroup.removeAllChildren()
+        playerLeftArm.removeAllChildren()
+        playerRightArm.removeAllChildren()
+
         playerNode.position = CGPoint(x: size.width * 0.5, y: size.height * 0.28)
         playerNode.zPosition = 10
 
-        let shadow = SKShapeNode(circleOfRadius: 19)
-        shadow.position = CGPoint(x: 1.5, y: -3.5)
+        let shadow = SKShapeNode(ellipseOf: CGSize(width: 34, height: 26))
+        shadow.position = CGPoint(x: 2, y: -4)
         shadow.fillColor = SKColor.black.withAlphaComponent(0.48)
         shadow.strokeColor = .clear
-        shadow.zPosition = -2
+        shadow.zPosition = -3
         playerNode.addChild(shadow)
 
         playerBodyGroup.zPosition = 0
         playerNode.addChild(playerBodyGroup)
 
-        let vest = SKShapeNode(rectOf: CGSize(width: 22, height: 34), cornerRadius: 10)
-        vest.fillColor = SKColor(red: 0.16, green: 0.28, blue: 0.21, alpha: 1.0)
-        vest.strokeColor = SKColor.black.withAlphaComponent(0.85)
-        vest.lineWidth = 1.6
-        vest.zPosition = 0
-        playerBodyGroup.addChild(vest)
+        let skinColor = SKColor(red: 0.92, green: 0.74, blue: 0.59, alpha: 1.0)
+        let uniformColor = SKColor(red: 0.18, green: 0.29, blue: 0.22, alpha: 1.0)
+        let vestColor = SKColor(red: 0.12, green: 0.15, blue: 0.14, alpha: 1.0)
 
-        let receiver = SKShapeNode(rectOf: CGSize(width: 15, height: 5.5), cornerRadius: 1.5)
-        receiver.position = CGPoint(x: 11, y: 4)
-        receiver.fillColor = SKColor(red: 0.22, green: 0.24, blue: 0.27, alpha: 1.0)
+        // Левая рука с кистью
+        playerLeftArm.position = CGPoint(x: 4, y: -13)
+        playerLeftArm.zPosition = 1
+        let lSleeve = SKShapeNode(rectOf: CGSize(width: 12, height: 6), cornerRadius: 3)
+        lSleeve.position = CGPoint(x: 4, y: 0)
+        lSleeve.fillColor = uniformColor
+        lSleeve.strokeColor = .black
+        lSleeve.lineWidth = 1
+        playerLeftArm.addChild(lSleeve)
+        let lHand = SKShapeNode(circleOfRadius: 3.3)
+        lHand.position = CGPoint(x: 11, y: 0)
+        lHand.fillColor = skinColor
+        lHand.strokeColor = .black
+        lHand.lineWidth = 0.8
+        playerLeftArm.addChild(lHand)
+        playerBodyGroup.addChild(playerLeftArm)
+
+        // Правая рука с кистью на рукояти
+        playerRightArm.position = CGPoint(x: 2, y: 13)
+        playerRightArm.zPosition = 1
+        let rSleeve = SKShapeNode(rectOf: CGSize(width: 12, height: 6), cornerRadius: 3)
+        rSleeve.position = CGPoint(x: 4, y: 0)
+        rSleeve.fillColor = uniformColor
+        rSleeve.strokeColor = .black
+        rSleeve.lineWidth = 1
+        playerRightArm.addChild(rSleeve)
+        let rHand = SKShapeNode(circleOfRadius: 3.3)
+        rHand.position = CGPoint(x: 11, y: 0)
+        rHand.fillColor = skinColor
+        rHand.strokeColor = .black
+        rHand.lineWidth = 0.8
+        playerRightArm.addChild(rHand)
+        playerBodyGroup.addChild(playerRightArm)
+
+        // Торс и тактический жилет
+        let torso = SKShapeNode(rectOf: CGSize(width: 16, height: 28), cornerRadius: 7)
+        torso.fillColor = uniformColor
+        torso.strokeColor = .black
+        torso.lineWidth = 1.4
+        torso.zPosition = 0
+        playerBodyGroup.addChild(torso)
+
+        let rig = SKShapeNode(rectOf: CGSize(width: 11, height: 20), cornerRadius: 4)
+        rig.position = CGPoint(x: 2, y: 0)
+        rig.fillColor = vestColor
+        rig.strokeColor = SKColor.black.withAlphaComponent(0.7)
+        rig.lineWidth = 1
+        rig.zPosition = 1
+        playerBodyGroup.addChild(rig)
+
+        // Штурмовая винтовка / оружие + прицел + ствол
+        let receiver = SKShapeNode(rectOf: CGSize(width: 16, height: 5), cornerRadius: 1.5)
+        receiver.position = CGPoint(x: 12, y: 5)
+        receiver.fillColor = SKColor(red: 0.16, green: 0.17, blue: 0.19, alpha: 1.0)
         receiver.strokeColor = .black
         receiver.lineWidth = 1
-        receiver.zPosition = 1
+        receiver.zPosition = 2
         playerBodyGroup.addChild(receiver)
 
-        let barrel = SKShapeNode(rectOf: CGSize(width: 11, height: 3), cornerRadius: 1)
-        barrel.position = CGPoint(x: 21, y: 4)
-        barrel.fillColor = SKColor(red: 0.75, green: 0.78, blue: 0.84, alpha: 1.0)
+        let scope = SKShapeNode(rectOf: CGSize(width: 6, height: 3), cornerRadius: 1)
+        scope.position = CGPoint(x: 9, y: 5)
+        scope.fillColor = SKColor(red: 0.35, green: 0.38, blue: 0.42, alpha: 1.0)
+        scope.strokeColor = .black
+        scope.lineWidth = 0.7
+        scope.zPosition = 3
+        playerBodyGroup.addChild(scope)
+
+        let barrel = SKShapeNode(rectOf: CGSize(width: 12, height: 2.8), cornerRadius: 1)
+        barrel.position = CGPoint(x: 23, y: 5)
+        barrel.fillColor = SKColor(red: 0.76, green: 0.79, blue: 0.84, alpha: 1.0)
         barrel.strokeColor = .black
         barrel.lineWidth = 0.8
-        barrel.zPosition = 1
+        barrel.zPosition = 2
         playerBodyGroup.addChild(barrel)
         weaponBarrelNode = barrel
 
-        let laser = SKShapeNode(rectOf: CGSize(width: 135, height: 1.2))
-        laser.position = CGPoint(x: 92, y: 4)
-        laser.fillColor = SKColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.35)
+        // Тонкий лазер целеуказателя
+        let laser = SKShapeNode(rectOf: CGSize(width: 140, height: 1.1))
+        laser.position = CGPoint(x: 98, y: 5)
+        laser.fillColor = SKColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.32)
         laser.strokeColor = .clear
         laser.zPosition = -1
         playerBodyGroup.addChild(laser)
 
-        let helmet = SKShapeNode(circleOfRadius: 10.5)
-        helmet.fillColor = SKColor(red: 0.24, green: 0.50, blue: 0.34, alpha: 1.0)
+        // Шея, голова и тактический шлем с козырьком
+        let neck = SKShapeNode(circleOfRadius: 5.5)
+        neck.position = CGPoint(x: 1, y: 0)
+        neck.fillColor = skinColor
+        neck.strokeColor = .black
+        neck.lineWidth = 1
+        neck.zPosition = 2
+        playerBodyGroup.addChild(neck)
+
+        let helmet = SKShapeNode(circleOfRadius: 9.2)
+        helmet.position = CGPoint(x: 1, y: 0)
+        helmet.fillColor = SKColor(red: 0.22, green: 0.46, blue: 0.31, alpha: 1.0)
         helmet.strokeColor = SKColor.white.withAlphaComponent(0.85)
-        helmet.lineWidth = 1.5
-        helmet.zPosition = 2
+        helmet.lineWidth = 1.4
+        helmet.zPosition = 3
         playerBodyGroup.addChild(helmet)
+
+        let visor = SKShapeNode(rectOf: CGSize(width: 4, height: 11), cornerRadius: 1.5)
+        visor.position = CGPoint(x: 9.5, y: 0)
+        visor.fillColor = SKColor(red: 0.14, green: 0.28, blue: 0.20, alpha: 1.0)
+        visor.strokeColor = .black
+        visor.lineWidth = 0.9
+        visor.zPosition = 4
+        playerBodyGroup.addChild(visor)
 
         let body = SKPhysicsBody(circleOfRadius: 16)
         body.mass = 2.0
@@ -449,11 +531,11 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         if godMode {
             hp = 9999
             maxHp = 9999
-            let aura = SKShapeNode(circleOfRadius: 25)
+            let aura = SKShapeNode(circleOfRadius: 26)
             aura.strokeColor = SKColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.85)
             aura.lineWidth = 2
             aura.fillColor = SKColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.07)
-            aura.zPosition = -1
+            aura.zPosition = -2
             playerNode.addChild(aura)
             godAuraNode = aura
         } else if hp > 100 {
@@ -639,7 +721,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             let isRunner = (variant == 1)
             let isBrute = (variant == 3 && wave >= 2)
 
-            let zombie = makeDetailedZombie(isRunner: isRunner, isBrute: isBrute)
+            let zombie = makeDetailedZombieHuman(isRunner: isRunner, isBrute: isBrute)
             zombie.name = "zombie"
             zombie.zPosition = 8
 
@@ -683,50 +765,82 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
     }
 
-    private func makeDetailedZombie(isRunner: Bool, isBrute: Bool) -> SKNode {
-        let root = SKNode()
-        let radius: CGFloat = isBrute ? 16 : (isRunner ? 12 : 13.5)
+    // MARK: - Фигурка зомби-человечка
 
-        let shadow = SKShapeNode(circleOfRadius: radius + 2.5)
-        shadow.position = CGPoint(x: 1.5, y: -3)
+    private func makeDetailedZombieHuman(isRunner: Bool, isBrute: Bool) -> SKNode {
+        let root = SKNode()
+        let scaleFactor: CGFloat = isBrute ? 1.22 : (isRunner ? 0.92 : 1.0)
+        root.setScale(scaleFactor)
+
+        let shadow = SKShapeNode(ellipseOf: CGSize(width: 32, height: 24))
+        shadow.position = CGPoint(x: 2, y: -3.5)
         shadow.fillColor = SKColor.black.withAlphaComponent(0.45)
         shadow.strokeColor = .clear
-        shadow.zPosition = -2
+        shadow.zPosition = -3
         root.addChild(shadow)
 
         let skinColor = isBrute
-            ? SKColor(red: 0.34, green: 0.46, blue: 0.32, alpha: 1.0)
-            : SKColor(red: 0.42, green: 0.56, blue: 0.36, alpha: 1.0)
+            ? SKColor(red: 0.34, green: 0.47, blue: 0.31, alpha: 1.0)
+            : SKColor(red: 0.44, green: 0.58, blue: 0.37, alpha: 1.0)
 
         let shirtColor = isBrute
-            ? SKColor(red: 0.28, green: 0.16, blue: 0.16, alpha: 1.0)
+            ? SKColor(red: 0.30, green: 0.16, blue: 0.16, alpha: 1.0)
             : (isRunner
-                ? SKColor(red: 0.58, green: 0.22, blue: 0.18, alpha: 1.0)
-                : SKColor(red: 0.25, green: 0.29, blue: 0.34, alpha: 1.0))
+                ? SKColor(red: 0.60, green: 0.23, blue: 0.18, alpha: 1.0)
+                : SKColor(red: 0.24, green: 0.29, blue: 0.35, alpha: 1.0))
 
+        // Левая и правая руки + кисти, вытянутые вперёд
         for side in [-1.0, 1.0] as [CGFloat] {
-            let arm = SKShapeNode(rectOf: CGSize(width: 13, height: 5), cornerRadius: 2)
-            arm.position = CGPoint(x: radius * 0.85, y: side * (radius * 0.65))
+            let arm = SKShapeNode(rectOf: CGSize(width: 14, height: 5.5), cornerRadius: 2.5)
+            arm.position = CGPoint(x: 11, y: side * 11)
             arm.fillColor = skinColor
-            arm.strokeColor = SKColor.black.withAlphaComponent(0.75)
+            arm.strokeColor = .black
             arm.lineWidth = 1
             arm.zPosition = 0
             root.addChild(arm)
+
+            let hand = SKShapeNode(circleOfRadius: 3.1)
+            hand.position = CGPoint(x: 18.5, y: side * 11)
+            hand.fillColor = skinColor
+            hand.strokeColor = .black
+            hand.lineWidth = 0.8
+            hand.zPosition = 1
+            root.addChild(hand)
         }
 
-        let shoulders = SKShapeNode(rectOf: CGSize(width: radius * 1.55, height: radius * 2.2), cornerRadius: 8)
-        shoulders.fillColor = shirtColor
-        shoulders.strokeColor = SKColor.black.withAlphaComponent(0.85)
-        shoulders.lineWidth = 1.5
-        shoulders.zPosition = 1
-        root.addChild(shoulders)
+        // Плечи / торс человечка
+        let torso = SKShapeNode(rectOf: CGSize(width: 15, height: 26), cornerRadius: 7)
+        torso.fillColor = shirtColor
+        torso.strokeColor = .black
+        torso.lineWidth = 1.4
+        torso.zPosition = 1
+        root.addChild(torso)
 
-        let head = SKShapeNode(circleOfRadius: radius * 0.66)
+        // Шея и голова с лицом/глазами
+        let neck = SKShapeNode(circleOfRadius: 5)
+        neck.position = CGPoint(x: 1, y: 0)
+        neck.fillColor = skinColor
+        neck.strokeColor = .black
+        neck.lineWidth = 1
+        neck.zPosition = 2
+        root.addChild(neck)
+
+        let head = SKShapeNode(circleOfRadius: 8.6)
+        head.position = CGPoint(x: 1.5, y: 0)
         head.fillColor = skinColor
-        head.strokeColor = SKColor.black.withAlphaComponent(0.8)
+        head.strokeColor = .black
         head.lineWidth = 1.3
-        head.zPosition = 2
+        head.zPosition = 3
         root.addChild(head)
+
+        for eyeY in [-3.0, 3.0] as [CGFloat] {
+            let eye = SKShapeNode(circleOfRadius: 1.6)
+            eye.position = CGPoint(x: 8.5, y: eyeY)
+            eye.fillColor = isRunner ? .yellow : SKColor(red: 1.0, green: 0.25, blue: 0.20, alpha: 1.0)
+            eye.strokeColor = .clear
+            eye.zPosition = 4
+            root.addChild(eye)
+        }
 
         return root
     }
@@ -890,6 +1004,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             let scaleVal = 1.0 + cos(walkPhase * 2) * 0.025
             playerBodyGroup.position = CGPoint(x: 0, y: bobY)
             playerBodyGroup.setScale(scaleVal)
+            playerLeftArm.position = CGPoint(x: 4 + sin(walkPhase) * 2.2, y: -13)
+            playerRightArm.position = CGPoint(x: 2 - sin(walkPhase) * 2.2, y: 13)
 
             let stepInterval: TimeInterval = isSprinting ? 0.22 : 0.34
             if currentTime - lastFootstepTime >= stepInterval {
@@ -899,6 +1015,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         } else {
             playerBodyGroup.position = .zero
             playerBodyGroup.setScale(1.0)
+            playerLeftArm.position = CGPoint(x: 4, y: -13)
+            playerRightArm.position = CGPoint(x: 2, y: 13)
         }
 
         let nearest = nearestZombie()
