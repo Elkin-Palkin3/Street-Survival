@@ -1,0 +1,48 @@
+name: Build StreetSurvival Release IPA
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-release-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen & Generate Project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Clean & Build Release IPA
+        run: |
+          rm -rf build
+          xcodebuild clean build \
+            -project StreetSurvival.xcodeproj \
+            -scheme StreetSurvival \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/DerivedData
+
+      - name: Verify & Package IPA
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -name "*.app" -print -quit)
+          test -n "$APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa && zip -qry ../../StreetSurvival.ipa Payload
+          ls -lh ../../StreetSurvival.ipa
+
+      - name: Upload StreetSurvival IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: StreetSurvival-Release-IPA
+          path: StreetSurvival.ipa
