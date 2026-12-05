@@ -90,7 +90,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     override func didMove(to view: SKView) {
         view.preferredFramesPerSecond = 60
         view.ignoresSiblingOrder = true
-        isMultipleTouchEnabled = true
+        view.isMultipleTouchEnabled = true
 
         backgroundColor = SKColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)
         physicsWorld.gravity = .zero
@@ -133,7 +133,9 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
         for _ in 0..<240 {
             let dot = SKShapeNode(rectOf: CGSize(width: 2, height: 2))
-            dot.position = CGPoint(x: CGFloat.random(in: -126...126), y: CGFloat.random(in: -126...126))
+            let dx = CGFloat.random(in: -126...126)
+            let dy = CGFloat.random(in: -126...126)
+            dot.position = CGPoint(x: dx, y: dy)
             let shade = CGFloat.random(in: 0.10...0.23)
             dot.fillColor = SKColor(red: shade, green: shade, blue: shade * 1.05, alpha: 0.75)
             dot.strokeColor = .clear
@@ -201,12 +203,14 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         if let tex = asphaltTexture {
             let cols = Int(ceil(roadWidth / 256)) + 1
             let rows = Int(ceil((size.height + 120) / 256)) + 1
+            let startX = size.width * 0.5 - roadWidth * 0.5 + 128
+            let startY: CGFloat = 68
             for r in 0..<rows {
+                let tileY = startY + CGFloat(r) * 256
                 for c in 0..<cols {
+                    let tileX = startX + CGFloat(c) * 256
                     let tile = SKSpriteNode(texture: tex, size: CGSize(width: 256, height: 256))
-                    let startX = size.width / 2 - roadWidth / 2 + 128
-                    let startY = -60 + 128
-                    tile.position = CGPoint(x: startX + CGFloat(c) * 256, y: startY + CGFloat(r) * 256)
+                    tile.position = CGPoint(x: tileX, y: tileY)
                     tile.zPosition = -25
                     groundLayer.addChild(tile)
                 }
@@ -214,16 +218,16 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
 
         for side in [-1.0, 1.0] as [CGFloat] {
-            let swX = size.width / 2 + side * (roadWidth / 2 + sidewalkWidth / 2)
+            let swX = size.width * 0.5 + side * (roadWidth * 0.5 + sidewalkWidth * 0.5)
             if let swTex = sidewalkTexture {
                 let swSprite = SKSpriteNode(texture: swTex, size: CGSize(width: sidewalkWidth, height: size.height + 120))
-                swSprite.position = CGPoint(x: swX, y: size.height / 2)
+                swSprite.position = CGPoint(x: swX, y: size.height * 0.5)
                 swSprite.zPosition = -22
                 groundLayer.addChild(swSprite)
             }
 
             let curb = SKShapeNode(rectOf: CGSize(width: 7, height: size.height + 120))
-            curb.position = CGPoint(x: size.width / 2 + side * (roadWidth / 2), y: size.height / 2)
+            curb.position = CGPoint(x: size.width * 0.5 + side * (roadWidth * 0.5), y: size.height * 0.5)
             curb.fillColor = SKColor(red: 0.64, green: 0.64, blue: 0.60, alpha: 1.0)
             curb.strokeColor = SKColor.black.withAlphaComponent(0.5)
             curb.lineWidth = 1
@@ -231,7 +235,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             groundLayer.addChild(curb)
 
             for frac in [0.28, 0.74] as [CGFloat] {
-                let lampPos = CGPoint(x: size.width / 2 + side * (roadWidth / 2 + 10), y: size.height * frac)
+                let lampPos = CGPoint(x: size.width * 0.5 + side * (roadWidth * 0.5 + 10), y: size.height * frac)
                 let cone = SKShapeNode(circleOfRadius: 68)
                 cone.position = lampPos
                 cone.fillColor = SKColor(red: 1.0, green: 0.84, blue: 0.45, alpha: 0.08)
@@ -253,7 +257,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         let dashStep = size.height / CGFloat(dashCount)
         for i in 0..<dashCount {
             let dash = SKShapeNode(rectOf: CGSize(width: 4.5, height: dashStep * 0.52), cornerRadius: 2)
-            dash.position = CGPoint(x: size.width / 2, y: CGFloat(i) * dashStep + dashStep * 0.5)
+            let dashY = CGFloat(i) * dashStep + dashStep * 0.5
+            dash.position = CGPoint(x: size.width * 0.5, y: dashY)
             dash.fillColor = SKColor(red: 0.94, green: 0.76, blue: 0.24, alpha: 0.72)
             dash.strokeColor = .clear
             dash.zPosition = -19
@@ -274,12 +279,17 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             }
         }
 
-        let cars: [(pos: CGPoint, angle: CGFloat, color: SKColor)] = [
-            (CGPoint(x: size.width * 0.27, y: size.height * 0.44), 0.12, SKColor(red: 0.58, green: 0.19, blue: 0.16, alpha: 1.0)),
-            (CGPoint(x: size.width * 0.73, y: size.height * 0.62), -0.18, SKColor(red: 0.17, green: 0.36, blue: 0.54, alpha: 1.0))
+        let redCarColor = SKColor(red: 0.58, green: 0.19, blue: 0.16, alpha: 1.0)
+        let redRoofColor = SKColor(red: 0.72, green: 0.34, blue: 0.30, alpha: 1.0)
+        let blueCarColor = SKColor(red: 0.17, green: 0.36, blue: 0.54, alpha: 1.0)
+        let blueRoofColor = SKColor(red: 0.32, green: 0.52, blue: 0.70, alpha: 1.0)
+
+        let cars: [(pos: CGPoint, angle: CGFloat, hullColor: SKColor, roofColor: SKColor)] = [
+            (CGPoint(x: size.width * 0.27, y: size.height * 0.44), 0.12, redCarColor, redRoofColor),
+            (CGPoint(x: size.width * 0.73, y: size.height * 0.62), -0.18, blueCarColor, blueRoofColor)
         ]
         for cfg in cars {
-            let car = makeDetailedCar(bodyColor: cfg.color)
+            let car = makeDetailedCar(hullColor: cfg.hullColor, roofColor: cfg.roofColor)
             car.position = cfg.pos
             car.zRotation = cfg.angle
             car.zPosition = 3
@@ -297,7 +307,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
     }
 
-    private func makeDetailedCar(bodyColor: SKColor) -> SKNode {
+    private func makeDetailedCar(hullColor: SKColor, roofColor: SKColor) -> SKNode {
         let root = SKNode()
 
         let beamPath = CGMutablePath()
@@ -332,14 +342,14 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
 
         let hull = SKShapeNode(rectOf: CGSize(width: 64, height: 32), cornerRadius: 8)
-        hull.fillColor = bodyColor
+        hull.fillColor = hullColor
         hull.strokeColor = SKColor.black.withAlphaComponent(0.8)
         hull.lineWidth = 1.6
         root.addChild(hull)
 
         let roof = SKShapeNode(rectOf: CGSize(width: 28, height: 22), cornerRadius: 5)
         roof.position = CGPoint(x: -3, y: 0)
-        roof.fillColor = bodyColor.blended(withFraction: 0.18, of: .white) ?? bodyColor
+        roof.fillColor = roofColor
         roof.strokeColor = SKColor.black.withAlphaComponent(0.5)
         roof.lineWidth = 1
         root.addChild(roof)
@@ -364,7 +374,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private func buildPlayer() {
         playerNode.removeAllChildren()
         playerBodyGroup.removeAllChildren()
-        playerNode.position = CGPoint(x: size.width / 2, y: size.height * 0.28)
+        playerNode.position = CGPoint(x: size.width * 0.5, y: size.height * 0.28)
         playerNode.zPosition = 10
 
         let shadow = SKShapeNode(circleOfRadius: 19)
@@ -377,7 +387,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         playerBodyGroup.zPosition = 0
         playerNode.addChild(playerBodyGroup)
 
-        // Плечи / разгрузка
         let vest = SKShapeNode(rectOf: CGSize(width: 22, height: 34), cornerRadius: 10)
         vest.fillColor = SKColor(red: 0.16, green: 0.28, blue: 0.21, alpha: 1.0)
         vest.strokeColor = SKColor.black.withAlphaComponent(0.85)
@@ -385,7 +394,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         vest.zPosition = 0
         playerBodyGroup.addChild(vest)
 
-        // Оружие, прицел и ствол
         let receiver = SKShapeNode(rectOf: CGSize(width: 15, height: 5.5), cornerRadius: 1.5)
         receiver.position = CGPoint(x: 11, y: 4)
         receiver.fillColor = SKColor(red: 0.22, green: 0.24, blue: 0.27, alpha: 1.0)
@@ -403,7 +411,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         playerBodyGroup.addChild(barrel)
         weaponBarrelNode = barrel
 
-        // Лазер прицела
         let laser = SKShapeNode(rectOf: CGSize(width: 135, height: 1.2))
         laser.position = CGPoint(x: 92, y: 4)
         laser.fillColor = SKColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.35)
@@ -411,7 +418,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         laser.zPosition = -1
         playerBodyGroup.addChild(laser)
 
-        // Шлем и козырёк
         let helmet = SKShapeNode(circleOfRadius: 10.5)
         helmet.fillColor = SKColor(red: 0.24, green: 0.50, blue: 0.34, alpha: 1.0)
         helmet.strokeColor = SKColor.white.withAlphaComponent(0.85)
@@ -647,15 +653,18 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
                 "lastLunged": TimeInterval(0)
             ]
 
-            // Появление по периметру/верхней части улицы
             let edgeChoice = Int.random(in: 0...2)
             let spawnPoint: CGPoint
             if edgeChoice == 0 {
-                spawnPoint = CGPoint(x: CGFloat.random(in: size.width * 0.2 ... size.width * 0.8), y: size.height - currentTopInset - 65)
+                let sx = CGFloat.random(in: size.width * 0.2 ... size.width * 0.8)
+                let sy = size.height - currentTopInset - 65
+                spawnPoint = CGPoint(x: sx, y: sy)
             } else if edgeChoice == 1 {
-                spawnPoint = CGPoint(x: 34, y: CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70))
+                let sy = CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70)
+                spawnPoint = CGPoint(x: 34, y: sy)
             } else {
-                spawnPoint = CGPoint(x: size.width - 34, y: CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70))
+                let sy = CGFloat.random(in: size.height * 0.42 ... size.height - currentTopInset - 70)
+                spawnPoint = CGPoint(x: size.width - 34, y: sy)
             }
             zombie.position = spawnPoint
 
@@ -695,7 +704,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
                 ? SKColor(red: 0.58, green: 0.22, blue: 0.18, alpha: 1.0)
                 : SKColor(red: 0.25, green: 0.29, blue: 0.34, alpha: 1.0))
 
-        // Вытянутые руки зомби вперёд
         for side in [-1.0, 1.0] as [CGFloat] {
             let arm = SKShapeNode(rectOf: CGSize(width: 13, height: 5), cornerRadius: 2)
             arm.position = CGPoint(x: radius * 0.85, y: side * (radius * 0.65))
@@ -706,7 +714,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             root.addChild(arm)
         }
 
-        // Плечи / торс
         let shoulders = SKShapeNode(rectOf: CGSize(width: radius * 1.55, height: radius * 2.2), cornerRadius: 8)
         shoulders.fillColor = shirtColor
         shoulders.strokeColor = SKColor.black.withAlphaComponent(0.85)
@@ -714,7 +721,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         shoulders.zPosition = 1
         root.addChild(shoulders)
 
-        // Голова зомби
         let head = SKShapeNode(circleOfRadius: radius * 0.66)
         head.fillColor = skinColor
         head.strokeColor = SKColor.black.withAlphaComponent(0.8)
@@ -753,12 +759,16 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
             if loc.x < size.width * 0.5 && moveTouch == nil {
                 moveTouch = touch
-                moveStickCenter = CGPoint(x: max(72, min(loc.x, size.width * 0.42)), y: max(90, min(loc.y, size.height * 0.45)))
+                let mx = max(72, min(loc.x, size.width * 0.42))
+                let my = max(90, min(loc.y, size.height * 0.45))
+                moveStickCenter = CGPoint(x: mx, y: my)
                 moveBaseRing.position = moveStickCenter
                 updateMoveStick(with: loc)
             } else if aimTouch == nil {
                 aimTouch = touch
-                aimStickCenter = CGPoint(x: max(size.width * 0.58, min(loc.x, size.width - 72)), y: max(90, min(loc.y, size.height * 0.45)))
+                let ax = max(size.width * 0.58, min(loc.x, size.width - 72))
+                let ay = max(90, min(loc.y, size.height * 0.45))
+                aimStickCenter = CGPoint(x: ax, y: ay)
                 aimBaseRing.position = aimStickCenter
                 hasManualAim = true
                 updateAimStick(with: loc)
@@ -857,19 +867,16 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             updateHUD()
         }
 
-        // Постоянная периодичность подкрепления зомби
         if currentTime - lastZombieSpawnTime >= zombieSpawnInterval() {
             spawnZombieBatch(count: 1 + (wave >= 3 ? 1 : 0))
             lastZombieSpawnTime = currentTime
         }
 
-        // Периодическая волна рывков/нападений зомби на игрока
         let shouldTriggerAssault = (currentTime - lastZombieAssaultTime >= 4.2)
         if shouldTriggerAssault {
             lastZombieAssaultTime = currentTime
         }
 
-        // Механика движения и анимации шагов героя
         let moveMag = hypot(moveVector.dx, moveVector.dy)
         if let pBody = playerNode.physicsBody {
             let speedForce: CGFloat = isSprinting ? 1560 : 1060
@@ -879,8 +886,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         if moveMag > 0.12 {
             let stepRate: CGFloat = isSprinting ? 0.28 : 0.18
             walkPhase += stepRate * (0.5 + moveMag * 0.7)
-            playerBodyGroup.position = CGPoint(x: 0, y: sin(walkPhase * 2) * 1.6)
-            playerBodyGroup.setScale(1.0 + cos(walkPhase * 2) * 0.025)
+            let bobY = sin(walkPhase * 2) * 1.6
+            let scaleVal = 1.0 + cos(walkPhase * 2) * 0.025
+            playerBodyGroup.position = CGPoint(x: 0, y: bobY)
+            playerBodyGroup.setScale(scaleVal)
 
             let stepInterval: TimeInterval = isSprinting ? 0.22 : 0.34
             if currentTime - lastFootstepTime >= stepInterval {
@@ -892,7 +901,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             playerBodyGroup.setScale(1.0)
         }
 
-        // Прицеливание
         let nearest = nearestZombie()
         if hasManualAim && hypot(aimVector.dx, aimVector.dy) > 0.15 {
             aimAngle = atan2(aimVector.dy, aimVector.dx)
@@ -905,14 +913,12 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
         playerNode.zRotation = aimAngle
 
-        // Стрельба
         let wantsToFire = isFireHeld || (hasManualAim && hypot(aimVector.dx, aimVector.dy) > 0.75)
         if wantsToFire && !isReloading && currentTime - lastShotTime >= weapon.fireRate {
             fireWeapon()
             lastShotTime = currentTime
         }
 
-        // Поведение зомби: преследование + периодические рывки нападения
         let baseZombieSpeed: CGFloat = (mode == .survival ? 92 + CGFloat(wave) * 7.5 : 85)
         for node in actorsLayer.children where node.name == "zombie" {
             guard let zBody = node.physicsBody else { continue }
@@ -948,7 +954,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             }
         }
 
-        // Возврат микротряски камеры
         if hypot(cameraShakeOffset.x, cameraShakeOffset.y) > 0.2 {
             cameraShakeOffset.x *= 0.65
             cameraShakeOffset.y *= 0.65
@@ -960,7 +965,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             fxLayer.position = .zero
         }
 
-        // Завершение волны
         if zombiesRemainingInWave <= 0 {
             wave += 1
             if mode == .classic && wave > 4 {
